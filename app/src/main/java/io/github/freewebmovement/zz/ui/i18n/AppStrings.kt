@@ -16,6 +16,7 @@ data class AppStrings(
     val trojan: TrojanStrings,
     val service: ServiceStrings,
     val connections: ConnectionsStrings,
+    val nodeInfo: NodeInfoStrings,
     val fwmcProfile: FwmcProfileStrings,
     val peerIdDialog: PeerIdDialogStrings,
     val appContent: AppContentStrings,
@@ -619,6 +620,25 @@ data class ConnectionsStrings(
     val connected: String,
     val disconnected: String,
     val allIps: String,
+)
+
+/** 节点信息 */
+data class NodeInfoStrings(
+    val title: String,
+    val nodeAddress: String,
+    val version: String,
+    val running: String,
+    val stopped: String,
+    val balance: String,
+    val epoch: String,
+    val tick: String,
+    val settled: String,
+    val unsettled: String,
+    val peers: String,
+    val connections: String,
+    val wallets: String,
+    val refresh: String,
+    val copyAddress: String,
 )
 
 /** fwmc 个人资料 */

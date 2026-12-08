@@ -152,6 +152,9 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
             // 权重对照表
             WeightTableRow(updatePage)
 
+            // 节点信息（地址/版本/余额/epoch/连接/钱包）
+            NodeInfoRow(updatePage)
+
             // 节点连接情况
             ConnectionsRow(updatePage)
 
@@ -383,6 +386,15 @@ private fun WeightsRow(updatePage: (value: PageType) -> Unit) {
         )
         Text("  ›", color = TextMuted)
     }, onClick = { updatePage(PageType.MineWeights) })
+}
+
+/** 节点信息入口。 */
+@Composable
+private fun NodeInfoRow(updatePage: (value: PageType) -> Unit) {
+    val s = LocalAppStrings.current
+    RowItem2(label = s.nodeInfo.title, icon = R.drawable.ic_server, trailing = {
+        Text("  ›", color = TextMuted)
+    }, onClick = { updatePage(PageType.MineNodeInfo) })
 }
 
 /** 节点连接情况入口。 */
