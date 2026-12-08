@@ -171,7 +171,7 @@ fun PeerContent() {
                 errorMsg = ""
                 myAddress = obj.optString("my_address")
                 witness = parseWitness(obj)
-                seeds = obj.optJSONArray("seeds")?.let { arr ->
+                val baseSeeds = obj.optJSONArray("seeds")?.let { arr ->
                     (0 until arr.length()).map { i ->
                         val o = arr.getJSONObject(i)
                         val addr = o.optString("address")
@@ -187,6 +187,22 @@ fun PeerContent() {
                         )
                     }
                 } ?: emptyList()
+                // 所有公网 IP 都可以成为 seed：把当前见证环里的公网成员并入种子列表，
+                // 让 zz 展示整个环的公网 IP，而不只是本地配置的单个种子。
+                val ring = witness.ringLockedMembers.ifEmpty { witness.ringActiveMembers }
+                val ringSeeds = ring
+                    .filter { it.port > 0 && isPublicHost(it.ip) }
+                    .map {
+                        SeedRow(
+                            address = "${it.ip}:${it.port}",
+                            ip = it.ip,
+                            port = it.port,
+                            protocol = "external",
+                            active = it.active,
+                            lastSeen = "ring",
+                        )
+                    }
+                seeds = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
             }
             // 测试模式下 tick 加速，缩短轮询以便 UI 及时反映当前 tick。
             delay(if (MainApplication.getApp().settings.debug.epochTestMode) 1000L else 5000L)
@@ -2086,4 +2102,25 @@ private fun parseWitness(obj: JSONObject): WitnessData {
 private fun toStringList(arr: JSONArray?): List<String> {
     arr ?: return emptyList()
     return (0 until arr.length()).mapNotNull { i -> runCatching { arr.getString(i) }.getOrNull() }
+}
+
+
+/** 是否为公网地址（用于把见证环成员并入 seed 展示）。 */
+private fun isPublicHost(ip: String): Boolean {
+    if (ip.isBlank()) return false
+    if (ip.contains(':')) {
+        // IPv6：排除回环/链路本地/ULA
+        val v = ip.lowercase()
+        return v != "::1" && v != "::" && !v.startsWith("fe80") && !v.startsWith("fc") && !v.startsWith("fd")
+    }
+    val parts = ip.split('.')
+    if (parts.size != 4) return false
+    val a = parts[0].toIntOrNull() ?: return false
+    val b = parts[1].toIntOrNull() ?: return false
+    if (a == 10 || a == 127 || a == 0) return false
+    if (a == 169 && b == 254) return false
+    if (a == 172 && b in 16..31) return false
+    if (a == 192 && b == 168) return false
+    if (a == 100 && b in 64..127) return false
+    return true
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.freewebmovement.zz.R
 import io.github.freewebmovement.zz.ui.common.MonoText
 import io.github.freewebmovement.zz.ui.common.SectionCard
+import io.github.freewebmovement.zz.ui.common.StatusDot
 import io.github.freewebmovement.zz.ui.common.formatAmount
 import io.github.freewebmovement.zz.ui.common.rememberFwmcNodeSnapshot
 import io.github.freewebmovement.zz.ui.i18n.LocalAppStrings
@@ -67,6 +68,7 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
     var connCount by remember { mutableStateOf(0) }
     var nodeCount by remember { mutableStateOf(0) }
     var walletCount by remember { mutableStateOf(0) }
+    var ringMembers by remember { mutableStateOf<List<RingMember>>(emptyList()) }
 
     LaunchedEffect(node.running) {
         while (true) {
@@ -119,6 +121,12 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
                     val w = JSONObject(FwmcApi.listWallets())
                     if (w.optBoolean("success", false)) {
                         walletCount = w.optJSONArray("wallets")?.length() ?: 0
+                    }
+                }
+                runCatching {
+                    val r = JSONObject(FwmcApi.getLedgerRings())
+                    if (r.optBoolean("success", false)) {
+                        ringMembers = parseRingMembers(r.optJSONArray("current"))
                     }
                 }
             }
@@ -227,6 +235,35 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
             InfoLine(label = s.nodeInfo.wallets, value = walletCount.toString())
         }
 
+        SectionCard(title = s.nodeInfo.ringPublicIps.format(ringMembers.size)) {
+            if (ringMembers.isEmpty()) {
+                Text(
+                    s.nodeInfo.ringEmpty,
+                    fontSize = 13.sp,
+                    color = TextMuted,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                ringMembers.forEach { m ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            MonoText(text = "${m.ip}:${m.port}", fontSize = 12, color = TextPrimary)
+                            Text(
+                                shortAddress(m.nodeId),
+                                fontSize = 9.sp,
+                                color = TextMuted,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                        StatusDot(active = m.active)
+                    }
+                }
+            }
+        }
+
         androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 16.dp))
     }
 }
@@ -245,3 +282,42 @@ private fun InfoLine(
         Text(value, fontSize = 13.sp, color = valueColor, fontWeight = FontWeight.Medium)
     }
 }
+
+
+private data class RingMember(
+    val ip: String,
+    val port: Int,
+    val nodeId: String,
+    val active: Boolean,
+)
+
+/** 解析 `/api/ledger/rings` 的 current 数组：优先取 locked 环，否则 active 环。 */
+private fun parseRingMembers(arr: org.json.JSONArray?): List<RingMember> {
+    if (arr == null) return emptyList()
+    val locked = mutableListOf<RingMember>()
+    val active = mutableListOf<RingMember>()
+    for (i in 0 until arr.length()) {
+        val ring = arr.optJSONObject(i) ?: continue
+        val type = ring.optString("ring_type")
+        val members = ring.optJSONArray("members") ?: continue
+        val target = if (type == "locked") locked else active
+        for (j in 0 until members.length()) {
+            val m = members.optJSONObject(j) ?: continue
+            val ip = m.optString("ip")
+            if (ip.isEmpty()) continue
+            if (ip.startsWith("127.") || ip == "0.0.0.0" || ip == "::1") continue
+            target.add(
+                RingMember(
+                    ip = ip,
+                    port = m.optInt("port", 0),
+                    nodeId = m.optString("node_id"),
+                    active = m.optBoolean("is_active", true),
+                ),
+            )
+        }
+    }
+    return if (locked.isNotEmpty()) locked else active
+}
+
+private fun shortAddress(addr: String): String =
+    if (addr.length <= 22) addr else addr.take(12) + "…" + addr.takeLast(8)

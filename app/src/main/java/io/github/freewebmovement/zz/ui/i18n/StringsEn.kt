@@ -530,6 +530,8 @@ val StringsEn = AppStrings(
         wallets = "Wallets",
         refresh = "Refresh",
         copyAddress = "Copy address",
+        ringPublicIps = "Ring public IPs (%d)",
+        ringEmpty = "No ring members yet",
     ),
     fwmcProfile = FwmcProfileStrings(
         title = "My profile",

@@ -531,6 +531,8 @@ val StringsZh = AppStrings(
         wallets = "钱包数",
         refresh = "刷新",
         copyAddress = "复制地址",
+        ringPublicIps = "环公网 IP (%d)",
+        ringEmpty = "暂未获取到环成员",
     ),
     fwmcProfile = FwmcProfileStrings(
         title = "我的资料",

@@ -639,6 +639,8 @@ data class NodeInfoStrings(
     val wallets: String,
     val refresh: String,
     val copyAddress: String,
+    val ringPublicIps: String,
+    val ringEmpty: String,
 )
 
 /** fwmc 个人资料 */
