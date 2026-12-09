@@ -68,8 +68,12 @@ import io.github.freewebmovement.zz.ui.theme.OnlineGreen
 import io.github.freewebmovement.zz.ui.theme.TextPrimary
 import io.github.freewebmovement.zz.ui.theme.TextSecondary
 import io.github.freewebmovement.zz.ui.theme.AppTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
@@ -126,6 +130,22 @@ private data class TickRing(
     val members: List<String>,
 )
 
+/** 网络见证链的一条记录（= 一个 tick 的环快照）。 */
+private data class ChainMember(
+    val ip: String,
+    val port: Int,
+    val nodeId: String,
+)
+
+private data class TickChainEntry(
+    val tickIndex: Long,
+    val time: String,
+    val hash: String,
+    val preHash: String,
+    val publicMembers: List<ChainMember>,
+    val privateMembers: List<ChainMember>,
+)
+
 /** 子页面通用头部：返回箭头 + 标题。 */
 @Composable
 fun SubPageHeader(title: String, onBack: () -> Unit) {
@@ -144,6 +164,50 @@ fun SubPageHeader(title: String, onBack: () -> Unit) {
 }
 
 /**
+ * 从公网 seed 拉取全网逐 tick 见证链。
+ * 本地节点是边缘节点，本地 tick 链不完整；以公网 seed 的链为准。
+ */
+private suspend fun fetchTickChain(baseUrl: String, epoch: Long): List<TickChainEntry> =
+    withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("http://$baseUrl/api/ledger/ticks?epoch=$epoch&limit=200").openConnection() as HttpURLConnection)
+            conn.connectTimeout = 4000
+            conn.readTimeout = 6000
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val obj = JSONObject(body)
+            val arr = obj.optJSONArray("items") ?: return@withContext emptyList()
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                fun members(key: String): List<ChainMember> {
+                    val a = o.optJSONArray(key) ?: return emptyList()
+                    return (0 until a.length()).map { j ->
+                        val m = a.getJSONObject(j)
+                        ChainMember(
+                            ip = m.optString("ip"),
+                            port = m.optInt("port"),
+                            nodeId = m.optString("node_id"),
+                        )
+                    }
+                }
+                TickChainEntry(
+                    tickIndex = o.optLong("tick_index"),
+                    time = o.optString("time"),
+                    hash = o.optString("hash"),
+                    preHash = o.optString("pre_hash"),
+                    publicMembers = members("public_members"),
+                    privateMembers = members("private_members"),
+                )
+            }.sortedBy { it.tickIndex }
+        } catch (e: Exception) {
+            android.util.Log.e("zz-chain", "fetchTickChain failed: ${e.javaClass.simpleName}: ${e.message}")
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+/**
  * 网络 tab = 公共网络信息：链状态 / Peer 节点 / 见证环 / 区块浏览。
  * 本机服务器相关入口见「我的」页。
  */
@@ -157,6 +221,8 @@ fun PeerContent() {
     var witness by remember { mutableStateOf(WitnessData()) }
     var seeds by remember { mutableStateOf<List<SeedRow>>(emptyList()) }
     var seedBalances by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var tickChain by remember { mutableStateOf<List<TickChainEntry>>(emptyList()) }
+    var showChain by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
     var showTickList by remember { mutableStateOf(false) }
     var showRingDetail by remember { mutableStateOf<String?>(null) }
@@ -208,6 +274,15 @@ fun PeerContent() {
                     }
                 val merged = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
                 seeds = merged
+                // 见证链从公网 seed 拉取全网逐 tick 链（本地节点视图不完整）。
+                val seedBase = merged.firstOrNull { it.protocol == "external" && it.active }?.address
+                    ?: merged.firstOrNull { it.protocol == "external" }?.address
+                val needChain = tickChain.isEmpty() || tickChain.last().tickIndex < witness.epochTick
+                if (seedBase != null && needChain) {
+                    val pendingEpoch = witness.ringLockedEpoch.takeIf { it > 0 } ?: (witness.epoch + 1)
+                    val chain = fetchTickChain(seedBase, pendingEpoch)
+                    if (chain.isNotEmpty()) tickChain = chain
+                }
                 // 拉取每个钱包地址的余额（用于种子列表展示）。
                 val ids = merged.map { it.nodeId }.filter { it.isNotBlank() }.distinct()
                 if (ids.isNotEmpty()) {
@@ -240,6 +315,10 @@ fun PeerContent() {
         TickRingListScreen(witness = witness, onBack = { showTickList = false })
         return
     }
+    if (showChain) {
+        TickChainScreen(tickChain, onBack = { showChain = false })
+        return
+    }
     showRingDetail?.let { which ->
         RingDetailScreen(which = which, witness = witness, onBack = { showRingDetail = null })
         return
@@ -259,6 +338,8 @@ fun PeerContent() {
                 SectionHeader(s.peer.epoch)
                 EpochCard(
                     witness,
+                    tickChain = tickChain,
+                    onOpenChain = { showChain = true },
                     onOpenTickList = { showTickList = true },
                     onOpenRingMembers = { which -> showRingDetail = which },
                 )
@@ -1403,6 +1484,8 @@ private fun GenesisCard() {
 /** 纪元卡片：嵌套 纪元状态 / 见证环 / Tick 列表入口（均为当前纪元的衍生物）。 */
 private fun EpochCard(
     w: WitnessData,
+    tickChain: List<TickChainEntry> = emptyList(),
+    onOpenChain: () -> Unit = {},
     onOpenTickList: () -> Unit,
     onOpenRingMembers: (which: String) -> Unit,
 ) {
@@ -1481,16 +1564,16 @@ private fun EpochCard(
             }
         }
 
-        if (w.chain.isNotEmpty()) {
+        if (tickChain.isNotEmpty()) {
             Divider()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = { onOpenRingMembers("chain") })
+                    .clickable(onClick = onOpenChain)
                     .padding(vertical = 4.dp),
             ) {
-                Text(s.peer.witnessChainTemplate.format(w.chain.size), fontSize = 12.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+                Text(s.peer.witnessChainTemplate.format(tickChain.size), fontSize = 12.sp, color = TextSecondary, modifier = Modifier.weight(1f))
                 Text(s.peer.view + "  ›", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
             }
         }
@@ -1655,6 +1738,81 @@ private fun RingDetailScreen(which: String, witness: WitnessData, onBack: () -> 
             emptyHint = s.common.empty,
         )
         Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+/** 见证链子页：逐 tick 列出全网环快照（公网IP链 + 内网IP子链）。 */
+@Composable
+private fun TickChainScreen(entries: List<TickChainEntry>, onBack: () -> Unit) {
+    val s = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(io.github.freewebmovement.zz.ui.theme.WxBg)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        SubPageHeader(title = s.peer.witnessChain, onBack = onBack)
+        SectionCard(title = s.peer.witnessChainTemplate.format(entries.size)) {
+            if (entries.isEmpty()) {
+                Text(s.common.empty, fontSize = 12.sp, color = TextMuted)
+            } else {
+                entries.forEachIndexed { idx, e ->
+                    if (idx > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    ) {
+                        Text(
+                            "#${e.tickIndex}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(e.time, fontSize = 10.sp, color = TextMuted, modifier = Modifier.weight(1f))
+                    }
+                    MonoText(
+                        text = e.hash.take(24),
+                        fontSize = 9,
+                        color = TextMuted,
+                        maxLines = 1,
+                    )
+                    // 公网 IP 链
+                    Text(
+                        text = s.server.publicNet + " (${e.publicMembers.size})",
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                    e.publicMembers.forEach { m -> TickChainMemberRow(m, indent = 8) }
+                    // 内网 IP 子链（挂在公网链下面）
+                    if (e.privateMembers.isNotEmpty()) {
+                        Text(
+                            text = s.server.privateNet + " (${e.privateMembers.size})",
+                            fontSize = 10.sp,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
+                        e.privateMembers.forEach { m -> TickChainMemberRow(m, indent = 20) }
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun TickChainMemberRow(m: ChainMember, indent: Int) {
+    val label = if (m.port > 0) "${m.ip}:${m.port}" else m.ip.ifEmpty { shortAddr(m.nodeId) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = indent.dp, top = 1.dp, bottom = 1.dp),
+    ) {
+        MonoText(text = label, fontSize = 10, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
+        if (m.nodeId.isNotEmpty()) {
+            MonoText(text = shortAddr(m.nodeId), fontSize = 9, color = TextMuted, maxLines = 1)
+        }
     }
 }
 
