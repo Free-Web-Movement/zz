@@ -631,6 +631,7 @@ data class NodeInfoStrings(
     val stopped: String,
     val balance: String,
     val epoch: String,
+    val pendingEpoch: String,
     val tick: String,
     val settled: String,
     val unsettled: String,

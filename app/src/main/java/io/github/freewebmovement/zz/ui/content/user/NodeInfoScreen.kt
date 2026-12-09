@@ -60,7 +60,8 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
     var address by remember { mutableStateOf("") }
     var version by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf(0L) }
-    var epoch by remember { mutableStateOf(0L) }
+    var settledEpoch by remember { mutableStateOf(0L) }
+    var pendingEpoch by remember { mutableStateOf(0L) }
     var tick by remember { mutableStateOf(0L) }
     var ticksPerEpoch by remember { mutableStateOf(96L) }
     var settled by remember { mutableStateOf(false) }
@@ -77,6 +78,7 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
                     val d = JSONObject(FwmcApi.getData())
                     if (d.optBoolean("success", false)) {
                         balance = d.optLong("my_balance", 0L)
+                        settledEpoch = d.optLong("epoch", settledEpoch)
                         address = d.optString("my_address").ifEmpty { address }
                         val v = d.optString("version")
                         if (v.isNotEmpty()) version = v
@@ -87,7 +89,7 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
                     if (l.optBoolean("success", false)) {
                         val ce = l.optJSONObject("current_epoch")
                         if (ce != null) {
-                            epoch = ce.optLong("epoch", epoch)
+                            pendingEpoch = ce.optLong("epoch", pendingEpoch)
                             tick = ce.optLong("tick_count", tick)
                             settled = ce.optBoolean("settled", settled)
                         }
@@ -213,7 +215,8 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
         }
 
         SectionCard(title = s.nodeInfo.epoch) {
-            InfoLine(label = s.nodeInfo.epoch, value = epoch.toString())
+            InfoLine(label = s.nodeInfo.epoch, value = settledEpoch.toString())
+            InfoLine(label = s.nodeInfo.pendingEpoch, value = pendingEpoch.toString())
             InfoLine(
                 label = s.nodeInfo.tick,
                 value = "$tick / $ticksPerEpoch",
