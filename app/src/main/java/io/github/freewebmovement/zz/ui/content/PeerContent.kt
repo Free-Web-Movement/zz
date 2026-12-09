@@ -81,6 +81,7 @@ private data class SeedRow(
     val protocol: String,
     val active: Boolean,
     val lastSeen: String,
+    val nodeId: String = "",
 )
 
 private data class ChainRow(
@@ -184,6 +185,7 @@ fun PeerContent() {
                             protocol = o.optString("protocol"),
                             active = o.optBoolean("is_active", false),
                             lastSeen = o.optString("last_seen"),
+                            nodeId = o.optString("node_id"),
                         )
                     }
                 } ?: emptyList()
@@ -200,6 +202,7 @@ fun PeerContent() {
                             protocol = "external",
                             active = it.active,
                             lastSeen = "ring",
+                            nodeId = it.nodeId,
                         )
                     }
                 seeds = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
@@ -1615,6 +1618,26 @@ private fun MemberListCard(
     }
 }
 
+private data class SeedGroup(
+    val nodeId: String,
+    val seeds: List<SeedRow>,
+)
+
+private fun groupSeedsByNode(seeds: List<SeedRow>): List<SeedGroup> {
+    val ordered = mutableListOf<SeedGroup>()
+    val byKey = linkedMapOf<String, MutableList<SeedRow>>()
+    for (seed in seeds) {
+        val key = if (seed.nodeId.isNotBlank()) "nid:${seed.nodeId}" else "addr:${seed.ip}:${seed.port}"
+        byKey.getOrPut(key) { mutableListOf() }.add(seed)
+    }
+    for ((_, list) in byKey) {
+        val nodeId = list.first().nodeId
+        // 同一钱包地址的多个 IP 组合到一起；IP 按地址排序，稳定展示。
+        ordered += SeedGroup(nodeId = nodeId, seeds = list.sortedBy { it.address })
+    }
+    return ordered
+}
+
 @Composable
 private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
     val s = LocalAppStrings.current
@@ -1626,6 +1649,8 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
     // 外网（含 IPv6）为主显，内网为辅显（默认折叠）
     val externalSeeds = seeds.filter { it.protocol != "inner" }
     val innerSeeds = seeds.filter { it.protocol == "inner" }
+    val externalGroups = groupSeedsByNode(externalSeeds)
+    val innerGroups = groupSeedsByNode(innerSeeds)
 
     SectionCard(
         title = s.peer.seedServerCount.format(seeds.size),
@@ -1650,11 +1675,11 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
                 color = TextSecondary,
                 modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
             )
-            if (externalSeeds.isEmpty()) {
+            if (externalGroups.isEmpty()) {
                 EmptyHint(s.peer.externalSeedsEmpty)
             } else {
-                externalSeeds.forEach { seed ->
-                    SeedRowItem(seed = seed, onDelete = { deleteTarget = seed })
+                externalGroups.forEach { group ->
+                    SeedGroupItem(group = group, onDelete = { deleteTarget = it })
                 }
             }
 
@@ -1681,11 +1706,11 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
                 )
             }
             if (showInner) {
-                if (innerSeeds.isEmpty()) {
+                if (innerGroups.isEmpty()) {
                     EmptyHint(s.peer.innerSeedsEmpty)
                 } else {
-                    innerSeeds.forEach { seed ->
-                        SeedRowItem(seed = seed, dimmed = true, onDelete = { deleteTarget = seed })
+                    innerGroups.forEach { group ->
+                        SeedGroupItem(group = group, dimmed = true, onDelete = { deleteTarget = it })
                     }
                 }
             }
@@ -1720,11 +1745,42 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
 }
 
 @Composable
-private fun SeedRowItem(seed: SeedRow, dimmed: Boolean = false, onDelete: () -> Unit) {
+private fun SeedGroupItem(group: SeedGroup, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
+    val active = group.seeds.any { it.active }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusText(active = active)
+            Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                if (group.nodeId.isNotBlank()) {
+                    // 钱包地址为主标识（完整显示，可读即可，不再只有 IP）。
+                    MonoText(
+                        text = group.nodeId,
+                        fontSize = 11,
+                        color = if (dimmed) TextSecondary else TextPrimary,
+                        maxLines = 2,
+                    )
+                } else {
+                    Text(
+                        text = "unknown",
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                    )
+                }
+            }
+        }
+        // 同一钱包地址下的 IP 组合展示。
+        group.seeds.forEach { seed ->
+            SeedIpRow(seed = seed, dimmed = dimmed, onDelete = { onDelete(seed) })
+        }
+    }
+}
+
+@Composable
+private fun SeedIpRow(seed: SeedRow, dimmed: Boolean = false, onDelete: () -> Unit) {
     val s = LocalAppStrings.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
     ) {
         StatusText(active = seed.active)
         Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
@@ -1740,7 +1796,7 @@ private fun SeedRowItem(seed: SeedRow, dimmed: Boolean = false, onDelete: () -> 
                     "external" -> s.server.publicNet
                     "ipv6" -> "IPv6"
                     else -> seed.protocol
-                } + if (seed.lastSeen.isNotEmpty()) s.peer.lastActive.format(seed.lastSeen) else "",
+                } + if (seed.lastSeen.isNotEmpty() && seed.lastSeen != "ring") s.peer.lastActive.format(seed.lastSeen) else "",
                 fontSize = 10.sp,
                 color = TextMuted,
             )
