@@ -156,6 +156,7 @@ fun PeerContent() {
     var myAddress by remember { mutableStateOf("") }
     var witness by remember { mutableStateOf(WitnessData()) }
     var seeds by remember { mutableStateOf<List<SeedRow>>(emptyList()) }
+    var seedBalances by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var errorMsg by remember { mutableStateOf("") }
     var showTickList by remember { mutableStateOf(false) }
     var showRingDetail by remember { mutableStateOf<String?>(null) }
@@ -205,7 +206,26 @@ fun PeerContent() {
                             nodeId = it.nodeId,
                         )
                     }
-                seeds = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
+                val merged = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
+                seeds = merged
+                // 拉取每个钱包地址的余额（用于种子列表展示）。
+                val ids = merged.map { it.nodeId }.filter { it.isNotBlank() }.distinct()
+                if (ids.isNotEmpty()) {
+                    val map = mutableMapOf<String, Long>()
+                    for (id in ids) {
+                        runCatching {
+                            val r = JSONObject(FwmcApi.getBalance(id))
+                            val bal = when {
+                                r.has("balance") -> r.optLong("balance", 0L)
+                                r.has("my_balance") -> r.optLong("my_balance", 0L)
+                                r.has("value") -> r.optLong("value", 0L)
+                                else -> r.optLong("data", 0L)
+                            }
+                            map[id] = bal
+                        }
+                    }
+                    if (map.isNotEmpty()) seedBalances = map
+                }
             }
             // 测试模式下 tick 加速，缩短轮询以便 UI 及时反映当前 tick。
             delay(if (MainApplication.getApp().settings.debug.epochTestMode) 1000L else 5000L)
@@ -250,7 +270,7 @@ fun PeerContent() {
 
                 // ③ 种子服务器
                 SectionHeader(s.peer.seedServer)
-                SeedsCard(seeds, onChanged = { /* refreshed on next poll */ })
+                SeedsCard(seeds, balances = seedBalances, onChanged = { /* refreshed on next poll */ })
 
                 // ④ 账本数据（原「数据」tab，已并入网络页）
                 SectionHeader(s.tabs.data)
@@ -1639,7 +1659,7 @@ private fun groupSeedsByNode(seeds: List<SeedRow>): List<SeedGroup> {
 }
 
 @Composable
-private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
+private fun SeedsCard(seeds: List<SeedRow>, balances: Map<String, Long> = emptyMap(), onChanged: () -> Unit) {
     val s = LocalAppStrings.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
@@ -1679,7 +1699,7 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
                 EmptyHint(s.peer.externalSeedsEmpty)
             } else {
                 externalGroups.forEach { group ->
-                    SeedGroupItem(group = group, onDelete = { deleteTarget = it })
+                    SeedGroupItem(group = group, balance = balances[group.nodeId], onDelete = { deleteTarget = it })
                 }
             }
 
@@ -1710,7 +1730,7 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
                     EmptyHint(s.peer.innerSeedsEmpty)
                 } else {
                     innerGroups.forEach { group ->
-                        SeedGroupItem(group = group, dimmed = true, onDelete = { deleteTarget = it })
+                        SeedGroupItem(group = group, balance = balances[group.nodeId], dimmed = true, onDelete = { deleteTarget = it })
                     }
                 }
             }
@@ -1745,7 +1765,7 @@ private fun SeedsCard(seeds: List<SeedRow>, onChanged: () -> Unit) {
 }
 
 @Composable
-private fun SeedGroupItem(group: SeedGroup, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
+private fun SeedGroupItem(group: SeedGroup, balance: Long? = null, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
     val active = group.seeds.any { it.active }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1759,6 +1779,14 @@ private fun SeedGroupItem(group: SeedGroup, dimmed: Boolean = false, onDelete: (
                         color = if (dimmed) TextSecondary else TextPrimary,
                         maxLines = 2,
                     )
+                    if (balance != null) {
+                        Text(
+                            text = "${formatAmount(balance)} ZZ",
+                            fontSize = 11.sp,
+                            color = if (dimmed) TextSecondary else TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 } else {
                     Text(
                         text = "unknown",
