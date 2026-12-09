@@ -1326,14 +1326,35 @@ private fun GenesisCard() {
             Text(s.peer.initialAllocation, fontSize = 12.sp, color = TextSecondary)
             val allocs = g.optJSONArray("allocations")
             if (allocs != null) {
+                val genesisSupply = g.optString("genesis_supply").toLongOrNull() ?: g.optLong("genesis_supply", 0L)
                 (0 until allocs.length()).forEach { i ->
                     val a = allocs.getJSONObject(i)
+                    val pct = a.optString("percentage").toDoubleOrNull() ?: 0.0
+                    val amount = (genesisSupply.toDouble() * pct / 100.0).toLong()
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     ) {
-                        MonoText(text = a.optString("address"), fontSize = 10, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
-                        MonoText(text = "${a.optString("percentage")}%", fontSize = 10, color = MaterialTheme.colorScheme.primary)
+                        MonoText(
+                            text = a.optString("address"),
+                            fontSize = 10,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            MonoText(
+                                text = "${formatAmount(amount)} ZZ",
+                                fontSize = 10,
+                                color = TextPrimary,
+                            )
+                            MonoText(
+                                text = "${a.optString("percentage")}%",
+                                fontSize = 10,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
