@@ -1314,11 +1314,17 @@ private fun GenesisCard() {
         if (g == null) {
             EmptyHint(s.common.loading)
         } else {
+            val coinScale = java.math.BigInteger("10000000000")
+            fun whole(scaled: String): String {
+                val v = runCatching { java.math.BigInteger(scaled) }.getOrElse { java.math.BigInteger.ZERO }
+                return formatWholeAmount(v.divide(coinScale))
+            }
             InfoGrid(
                 listOf(
                     s.peer.coinSymbol to g.optString("coin_symbol", ""),
-                    s.peer.totalSupply to formatAmount(g.optLong("total_supply", 0)),
-                    s.peer.genesisAllocation to s.peer.genesisDevRatio.format(g.optString("genesis_dev_ratio", "")),
+                    s.peer.totalSupply to "${whole(g.optString("total_supply", "0"))} ZZ",
+                    s.peer.genesisIssuance to "${whole(g.optString("genesis_supply", "0"))} ZZ",
+                    s.peer.witnessIssuance to "${whole(g.optString("remaining_supply", "0"))} ZZ",
                     s.peer.releaseCycle to s.peer.releaseYears.format(g.optLong("release_years", 0)),
                 )
             )

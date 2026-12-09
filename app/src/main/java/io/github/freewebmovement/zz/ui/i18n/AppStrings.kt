@@ -740,6 +740,8 @@ data class PeerStrings(
     val blockChain: String,
     val blockBrowser: String,
     val genesisAllocation: String,
+    val genesisIssuance: String,
+    val witnessIssuance: String,
     val totalSupply: String,
     val totalTxs: String,
     val txsCount: String,
