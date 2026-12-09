@@ -1326,11 +1326,22 @@ private fun GenesisCard() {
             Text(s.peer.initialAllocation, fontSize = 12.sp, color = TextSecondary)
             val allocs = g.optJSONArray("allocations")
             if (allocs != null) {
-                val genesisSupply = g.optString("genesis_supply").toLongOrNull() ?: g.optLong("genesis_supply", 0L)
+                val genesisSupply = runCatching { java.math.BigInteger(g.optString("genesis_supply")) }
+                    .getOrElse { java.math.BigInteger.ZERO }
+                val totalWeight = (0 until allocs.length()).fold(java.math.BigInteger.ZERO) { acc, i ->
+                    acc + runCatching { java.math.BigInteger(allocs.getJSONObject(i).optString("weight", "0")) }
+                        .getOrElse { java.math.BigInteger.ZERO }
+                }
                 (0 until allocs.length()).forEach { i ->
                     val a = allocs.getJSONObject(i)
-                    val pct = a.optString("percentage").toDoubleOrNull() ?: 0.0
-                    val amount = (genesisSupply.toDouble() * pct / 100.0).toLong()
+                    val w = runCatching { java.math.BigInteger(a.optString("weight", "0")) }
+                        .getOrElse { java.math.BigInteger.ZERO }
+                    val amountScaled = if (totalWeight > java.math.BigInteger.ZERO) {
+                        genesisSupply.multiply(w).divide(totalWeight)
+                    } else java.math.BigInteger.ZERO
+                    // 10 位小数（COIN_SCALE=10^10），初始分配应为整数币量，去掉小数部分显示。
+                    val coinScale = java.math.BigInteger("10000000000")
+                    val amountWhole = amountScaled.divide(coinScale)
                     Row(
                         verticalAlignment = Alignment.Top,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -1345,7 +1356,7 @@ private fun GenesisCard() {
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             MonoText(
-                                text = "${formatAmount(amount)} ZZ",
+                                text = "${formatWholeAmount(amountWhole)} ZZ",
                                 fontSize = 10,
                                 color = TextPrimary,
                             )
@@ -1657,6 +1668,22 @@ private fun MemberListCard(
             }
         }
     }
+}
+
+private fun formatWholeAmount(v: java.math.BigInteger): String {
+    val s = v.toString()
+    // 千分位分组，便于读大额整数币量。
+    val neg = s.startsWith("-")
+    val digits = if (neg) s.substring(1) else s
+    val sb = StringBuilder()
+    var count = 0
+    for (i in digits.length - 1 downTo 0) {
+        sb.append(digits[i])
+        count++
+        if (count % 3 == 0 && i != 0) sb.append(',')
+    }
+    val grouped = sb.reverse().toString()
+    return if (neg) "-$grouped" else grouped
 }
 
 private data class SeedGroup(
