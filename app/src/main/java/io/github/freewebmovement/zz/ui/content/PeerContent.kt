@@ -1331,15 +1331,23 @@ private fun GenesisCard() {
                 )
             )
             Divider()
-            // 币量信息
-            InfoGrid(
-                listOf(
-                    s.peer.totalSupply to "${whole(total)} ZZ",
-                    s.peer.genesisIssuance to "${whole(genesisSupply)} ZZ",
-                    s.peer.currentWitnessIssuance to "${whole(witnessIssued)} ZZ",
-                    s.peer.remainingSupply to "${whole(remaining)} ZZ",
-                )
-            )
+            // 币量信息：按行纵向排列，长数字避免挤压换行错乱。
+            listOf(
+                s.peer.totalSupply to "${whole(total)} ZZ",
+                s.peer.genesisIssuance to "${whole(genesisSupply)} ZZ",
+                s.peer.currentWitnessIssuance to "${whole(witnessIssued)} ZZ",
+                s.peer.remainingSupply to "${whole(remaining)} ZZ",
+            ).forEach { (label, value) ->
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text(label, fontSize = 12.sp, color = TextSecondary)
+                    Text(
+                        value,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                    )
+                }
+            }
             Divider()
             Text(s.peer.initialAllocation, fontSize = 12.sp, color = TextSecondary)
             val allocs = g.optJSONArray("allocations")
