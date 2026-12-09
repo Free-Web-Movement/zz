@@ -742,6 +742,8 @@ data class PeerStrings(
     val genesisAllocation: String,
     val genesisIssuance: String,
     val witnessIssuance: String,
+    val currentWitnessIssuance: String,
+    val remainingSupply: String,
     val totalSupply: String,
     val totalTxs: String,
     val txsCount: String,

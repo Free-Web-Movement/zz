@@ -1315,17 +1315,29 @@ private fun GenesisCard() {
             EmptyHint(s.common.loading)
         } else {
             val coinScale = java.math.BigInteger("10000000000")
-            fun whole(scaled: String): String {
-                val v = runCatching { java.math.BigInteger(scaled) }.getOrElse { java.math.BigInteger.ZERO }
-                return formatWholeAmount(v.divide(coinScale))
-            }
+            fun scaledBig(key: String): java.math.BigInteger =
+                runCatching { java.math.BigInteger(g.optString(key, "0")) }.getOrElse { java.math.BigInteger.ZERO }
+            fun whole(v: java.math.BigInteger): String = formatWholeAmount(v.divide(coinScale))
+            val total = scaledBig("total_supply")
+            val genesisSupply = scaledBig("genesis_supply")
+            val remaining = scaledBig("remaining_supply")
+            val witnessIssued = total.subtract(genesisSupply).subtract(remaining).coerceAtLeast(java.math.BigInteger.ZERO)
+
+            // 非币量信息
             InfoGrid(
                 listOf(
                     s.peer.coinSymbol to g.optString("coin_symbol", ""),
-                    s.peer.totalSupply to "${whole(g.optString("total_supply", "0"))} ZZ",
-                    s.peer.genesisIssuance to "${whole(g.optString("genesis_supply", "0"))} ZZ",
-                    s.peer.witnessIssuance to "${whole(g.optString("remaining_supply", "0"))} ZZ",
                     s.peer.releaseCycle to s.peer.releaseYears.format(g.optLong("release_years", 0)),
+                )
+            )
+            Divider()
+            // 币量信息
+            InfoGrid(
+                listOf(
+                    s.peer.totalSupply to "${whole(total)} ZZ",
+                    s.peer.genesisIssuance to "${whole(genesisSupply)} ZZ",
+                    s.peer.currentWitnessIssuance to "${whole(witnessIssued)} ZZ",
+                    s.peer.remainingSupply to "${whole(remaining)} ZZ",
                 )
             )
             Divider()
