@@ -1821,18 +1821,17 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
     val online = p.isOnline || p.isCurrent
     val statusColor = if (online) Color(0xFF2E7D32) else TextMuted
     val statusText = if (online) "online" else "offline"
+    val ipLabel = when {
+        p.ip.isNotEmpty() && p.port > 0 -> "${p.ip}:${p.port}"
+        p.ip.isNotEmpty() -> p.ip
+        else -> "-"
+    }
+    val netLabel = if (p.isPublicIp) s.server.publicNet else s.server.privateNet
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MonoText(text = shortAddr(p.address), fontSize = 11, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
+            Text("$netLabel  $ipLabel", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
             Text(statusText, fontSize = 10.sp, color = statusColor)
         }
-        val ipLabel = when {
-            p.ip.isNotEmpty() && p.port > 0 -> "${p.ip}:${p.port}"
-            p.ip.isNotEmpty() -> p.ip
-            else -> "-"
-        }
-        val netLabel = if (p.isPublicIp) s.server.publicNet else s.server.privateNet
-        Text("$netLabel  $ipLabel", fontSize = 10.sp, color = TextSecondary)
         Text(
             text = "tick ${p.tickCount}" + (if (p.isFullTime) " (full)" else "") +
                 (if (p.weight.isNotEmpty()) "  weight ${p.weight}" else "") +
@@ -1841,7 +1840,7 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
             color = TextMuted,
         )
         if (!balance.isNullOrEmpty()) {
-            Text("balance: $balance ZZ", fontSize = 10.sp, color = TextSecondary)
+            Text("$balance ZZ", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
         }
     }
 }
