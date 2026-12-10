@@ -1783,21 +1783,31 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
             if (w.participants.isEmpty()) {
                 Text(s.common.empty, fontSize = 12.sp, color = TextMuted)
             } else {
-                if (publicOnes.isNotEmpty()) {
-                    Text(s.server.publicNet + " (${publicOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(4.dp))
+                Text(s.server.publicNet + " (${publicOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(4.dp))
+                if (publicOnes.isEmpty()) {
+                    Text(s.common.empty, fontSize = 11.sp, color = TextMuted)
+                } else {
                     publicOnes.forEachIndexed { idx, p ->
                         if (idx > 0) Divider()
                         WitnessParticipantRow(p, balances[p.address], s)
                     }
                 }
+
+                // 内网见证链作为子见证链，直接挂在公网见证链下
                 if (privateOnes.isNotEmpty()) {
-                    if (publicOnes.isNotEmpty()) { Spacer(modifier = Modifier.height(8.dp)); Divider() }
-                    Text(s.server.privateNet + " (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                        Text("└", fontSize = 12.sp, color = TextMuted)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(s.server.privateNet + " · 子见证链 (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
-                    privateOnes.forEachIndexed { idx, p ->
-                        if (idx > 0) Divider()
-                        WitnessParticipantRow(p, balances[p.address], s)
+                    Column(modifier = Modifier.padding(start = 16.dp)) {
+                        privateOnes.forEachIndexed { idx, p ->
+                            if (idx > 0) Divider()
+                            WitnessParticipantRow(p, balances[p.address], s)
+                        }
                     }
                 }
             }
@@ -1808,8 +1818,9 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
 
 @Composable
 private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io.github.freewebmovement.zz.ui.i18n.AppStrings) {
-    val statusColor = if (p.isOnline) Color(0xFF2E7D32) else TextMuted
-    val statusText = if (p.isOnline) "online" else "offline" 
+    val online = p.isOnline || p.isCurrent
+    val statusColor = if (online) Color(0xFF2E7D32) else TextMuted
+    val statusText = if (online) "online" else "offline"
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MonoText(text = shortAddr(p.address), fontSize = 11, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
@@ -1831,9 +1842,6 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
         )
         if (!balance.isNullOrEmpty()) {
             Text("balance: $balance ZZ", fontSize = 10.sp, color = TextSecondary)
-        }
-        SelectionContainer {
-            MonoText(text = p.address, fontSize = 9, color = TextMuted, maxLines = 1)
         }
     }
 }
