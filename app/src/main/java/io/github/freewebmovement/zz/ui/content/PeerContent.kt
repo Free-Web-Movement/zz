@@ -1751,16 +1751,45 @@ private fun RingDetailScreen(which: String, witness: WitnessData, onBack: () -> 
     }
 }
 
-/** 见证链：参与见证的节点记录（公网/内网见证者），含资源/在线/节点/币量等信息。 */
+/** 见证链：历史上出现过的所有见证者的当前信息（也是当前查询工具）。 */
 @Composable
 private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
     val s = LocalAppStrings.current
     var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var historyAddrs by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    // 历史见证者（跨 epoch）+ 当前信息
+    LaunchedEffect(Unit) {
+        val addrs = withContext(Dispatchers.IO) {
+            runCatching {
+                val url = java.net.URL("http://127.0.0.1:20260/api/ledger/witnesses?limit=200")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                }
+                try {
+                    val text = conn.inputStream.bufferedReader().readText()
+                    val arr = org.json.JSONObject(text).optJSONArray("witnesses")
+                    (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+                        arr?.optJSONObject(i)?.optString("address")?.takeIf { it.isNotEmpty() }
+                    }
+                } finally { conn.disconnect() }
+            }.getOrDefault(emptyList())
+        }
+        historyAddrs = addrs
+    }
+
+    val infoByAddr = w.participants.associateBy { it.address }
+    val allAddrs = (historyAddrs + w.participants.map { it.address }).distinct()
+    val allParticipants = allAddrs.map { addr ->
+        infoByAddr[addr] ?: WitnessParticipant(address = addr)
+    }
 
     // 按地址拉取币量（本地 API）
-    LaunchedEffect(w.participants) {
+    LaunchedEffect(allParticipants) {
+        if (allParticipants.isEmpty()) return@LaunchedEffect
         val map = mutableMapOf<String, String>()
-        for (p in w.participants) {
+        for (p in allParticipants) {
             val bal = withContext(Dispatchers.IO) {
                 runCatching { rs.zz.coin.FwmcApi.getBalance(p.address) }.getOrDefault("")
             }
@@ -1769,8 +1798,8 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
         balances = map
     }
 
-    val publicOnes = w.participants.filter { it.isPublicIp }
-    val privateOnes = w.participants.filter { !it.isPublicIp }
+    val publicOnes = allParticipants.filter { it.isPublicIp }
+    val privateOnes = allParticipants.filter { !it.isPublicIp }
 
     Column(
         modifier = Modifier
@@ -1779,8 +1808,8 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()),
     ) {
         SubPageHeader(title = s.peer.witnessChain, onBack = onBack)
-        SectionCard(title = s.peer.witnessChainTemplate.format(w.participants.size)) {
-            if (w.participants.isEmpty()) {
+        SectionCard(title = s.peer.witnessChainTemplate.format(allParticipants.size)) {
+            if (allParticipants.isEmpty()) {
                 Text(s.common.empty, fontSize = 12.sp, color = TextMuted)
             } else {
                 Text(s.server.publicNet + " (${publicOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
