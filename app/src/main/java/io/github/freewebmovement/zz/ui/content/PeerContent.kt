@@ -99,6 +99,19 @@ private data class ChainRow(
 
 private data class RingMember(val ip: String, val port: Int, val nodeId: String, val active: Boolean)
 
+/** 见证参与者（见证链条目）：参与见证的节点记录。 */
+private data class WitnessParticipant(
+    val address: String,
+    val ip: String = "",
+    val port: Int = 0,
+    val isPublicIp: Boolean = false,
+    val tickCount: Long = 0,
+    val isFullTime: Boolean = false,
+    val isOnline: Boolean = false,
+    val isCurrent: Boolean = false,
+    val weight: String = "",
+)
+
 private data class WitnessData(
     val tickCount: Long = 0,
     val epoch: Long = 0,
@@ -115,6 +128,7 @@ private data class WitnessData(
     val tickRecords: List<TickRecord> = emptyList(),
     val tickMax: Long = 0,
     val tickRings: List<TickRing> = emptyList(),
+    val participants: List<WitnessParticipant> = emptyList(),
 )
 
 private data class TickRecord(
@@ -316,7 +330,7 @@ fun PeerContent() {
         return
     }
     if (showChain) {
-        TickChainScreen(tickChain, onBack = { showChain = false })
+        WitnessChainScreen(witness, onBack = { showChain = false })
         return
     }
     showRingDetail?.let { which ->
@@ -338,7 +352,6 @@ fun PeerContent() {
                 SectionHeader(s.peer.epoch)
                 EpochCard(
                     witness,
-                    tickChain = tickChain,
                     onOpenChain = { showChain = true },
                     onOpenTickList = { showTickList = true },
                     onOpenRingMembers = { which -> showRingDetail = which },
@@ -1484,7 +1497,6 @@ private fun GenesisCard() {
 /** 纪元卡片：嵌套 纪元状态 / 见证环 / Tick 列表入口（均为当前纪元的衍生物）。 */
 private fun EpochCard(
     w: WitnessData,
-    tickChain: List<TickChainEntry> = emptyList(),
     onOpenChain: () -> Unit = {},
     onOpenTickList: () -> Unit,
     onOpenRingMembers: (which: String) -> Unit,
@@ -1564,18 +1576,16 @@ private fun EpochCard(
             }
         }
 
-        if (tickChain.isNotEmpty()) {
-            Divider()
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenChain)
-                    .padding(vertical = 4.dp),
-            ) {
-                Text(s.peer.witnessChainTemplate.format(tickChain.size), fontSize = 12.sp, color = TextSecondary, modifier = Modifier.weight(1f))
-                Text(s.peer.view + "  ›", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-            }
+        Divider()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenChain)
+                .padding(vertical = 4.dp),
+        ) {
+            Text(s.peer.witnessChainTemplate.format(w.participants.size), fontSize = 12.sp, color = TextSecondary, modifier = Modifier.weight(1f))
+            Text(s.peer.view + "  ›", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
         }
 
         Divider()
@@ -1741,10 +1751,27 @@ private fun RingDetailScreen(which: String, witness: WitnessData, onBack: () -> 
     }
 }
 
-/** 见证链子页：逐 tick 列出全网环快照（公网IP链 + 内网IP子链）。 */
+/** 见证链：参与见证的节点记录（公网/内网见证者），含资源/在线/节点/币量等信息。 */
 @Composable
-private fun TickChainScreen(entries: List<TickChainEntry>, onBack: () -> Unit) {
+private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
     val s = LocalAppStrings.current
+    var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    // 按地址拉取币量（本地 API）
+    LaunchedEffect(w.participants) {
+        val map = mutableMapOf<String, String>()
+        for (p in w.participants) {
+            val bal = withContext(Dispatchers.IO) {
+                runCatching { rs.zz.coin.FwmcApi.getBalance(p.address) }.getOrDefault("")
+            }
+            if (bal.isNotEmpty()) map[p.address] = bal
+        }
+        balances = map
+    }
+
+    val publicOnes = w.participants.filter { it.isPublicIp }
+    val privateOnes = w.participants.filter { !it.isPublicIp }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1752,48 +1779,25 @@ private fun TickChainScreen(entries: List<TickChainEntry>, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()),
     ) {
         SubPageHeader(title = s.peer.witnessChain, onBack = onBack)
-        SectionCard(title = s.peer.witnessChainTemplate.format(entries.size)) {
-            if (entries.isEmpty()) {
+        SectionCard(title = s.peer.witnessChainTemplate.format(w.participants.size)) {
+            if (w.participants.isEmpty()) {
                 Text(s.common.empty, fontSize = 12.sp, color = TextMuted)
             } else {
-                entries.forEachIndexed { idx, e ->
-                    if (idx > 0) Divider()
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    ) {
-                        Text(
-                            "#${e.tickIndex}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(e.time, fontSize = 10.sp, color = TextMuted, modifier = Modifier.weight(1f))
+                if (publicOnes.isNotEmpty()) {
+                    Text(s.server.publicNet + " (${publicOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    publicOnes.forEachIndexed { idx, p ->
+                        if (idx > 0) Divider()
+                        WitnessParticipantRow(p, balances[p.address], s)
                     }
-                    MonoText(
-                        text = e.hash.take(24),
-                        fontSize = 9,
-                        color = TextMuted,
-                        maxLines = 1,
-                    )
-                    // 公网 IP 链
-                    Text(
-                        text = s.server.publicNet + " (${e.publicMembers.size})",
-                        fontSize = 10.sp,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                    e.publicMembers.forEach { m -> TickChainMemberRow(m, indent = 8) }
-                    // 内网 IP 子链（挂在公网链下面）
-                    if (e.privateMembers.isNotEmpty()) {
-                        Text(
-                            text = s.server.privateNet + " (${e.privateMembers.size})",
-                            fontSize = 10.sp,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                        e.privateMembers.forEach { m -> TickChainMemberRow(m, indent = 20) }
+                }
+                if (privateOnes.isNotEmpty()) {
+                    if (publicOnes.isNotEmpty()) { Spacer(modifier = Modifier.height(8.dp)); Divider() }
+                    Text(s.server.privateNet + " (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
+                    privateOnes.forEachIndexed { idx, p ->
+                        if (idx > 0) Divider()
+                        WitnessParticipantRow(p, balances[p.address], s)
                     }
                 }
             }
@@ -1803,15 +1807,33 @@ private fun TickChainScreen(entries: List<TickChainEntry>, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TickChainMemberRow(m: ChainMember, indent: Int) {
-    val label = if (m.port > 0) "${m.ip}:${m.port}" else m.ip.ifEmpty { shortAddr(m.nodeId) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = indent.dp, top = 1.dp, bottom = 1.dp),
-    ) {
-        MonoText(text = label, fontSize = 10, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
-        if (m.nodeId.isNotEmpty()) {
-            MonoText(text = shortAddr(m.nodeId), fontSize = 9, color = TextMuted, maxLines = 1)
+private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io.github.freewebmovement.zz.ui.i18n.AppStrings) {
+    val statusColor = if (p.isOnline) Color(0xFF2E7D32) else TextMuted
+    val statusText = if (p.isOnline) "online" else "offline" 
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MonoText(text = shortAddr(p.address), fontSize = 11, color = TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(statusText, fontSize = 10.sp, color = statusColor)
+        }
+        val ipLabel = when {
+            p.ip.isNotEmpty() && p.port > 0 -> "${p.ip}:${p.port}"
+            p.ip.isNotEmpty() -> p.ip
+            else -> "-"
+        }
+        val netLabel = if (p.isPublicIp) s.server.publicNet else s.server.privateNet
+        Text("$netLabel  $ipLabel", fontSize = 10.sp, color = TextSecondary)
+        Text(
+            text = "tick ${p.tickCount}" + (if (p.isFullTime) " (full)" else "") +
+                (if (p.weight.isNotEmpty()) "  weight ${p.weight}" else "") +
+                (if (p.isCurrent) "  active" else ""),
+            fontSize = 10.sp,
+            color = TextMuted,
+        )
+        if (!balance.isNullOrEmpty()) {
+            Text("balance: $balance ZZ", fontSize = 10.sp, color = TextSecondary)
+        }
+        SelectionContainer {
+            MonoText(text = p.address, fontSize = 9, color = TextMuted, maxLines = 1)
         }
     }
 }
@@ -2385,6 +2407,34 @@ private fun parseWitness(obj: JSONObject): WitnessData {
         }
     } ?: emptyList()
 
+    // 见证链参与者：合并 tickRecords / witness_chain / ring 成员信息
+    val ringAll = members(ra?.optJSONArray("members")) + members(rl?.optJSONArray("members"))
+    val ipByAddr = ringAll.associate { it.nodeId to (it.ip to it.port) }
+    val chainByAddr = chain.associateBy { it.address }
+    val tickByAddr = tickRecords.associateBy { it.address }
+    val allAddrs = linkedSetOf<String>().apply {
+        addAll(tickByAddr.keys)
+        addAll(chainByAddr.keys)
+        addAll(ringAll.map { it.nodeId }.filter { it.isNotEmpty() })
+    }
+    val participants = allAddrs.map { addr ->
+        val tr = tickByAddr[addr]
+        val cr = chainByAddr[addr]
+        val ipPort = ipByAddr[addr]
+        val ip = ipPort?.first ?: ""
+        WitnessParticipant(
+            address = addr,
+            ip = ip,
+            port = ipPort?.second ?: 0,
+            isPublicIp = isPublicHost(ip),
+            tickCount = tr?.tickCount ?: cr?.tickCount ?: 0,
+            isFullTime = tr?.isFullTime ?: false,
+            isOnline = cr?.online ?: false,
+            isCurrent = cr?.isCurrent ?: false,
+            weight = cr?.weight ?: "",
+        )
+    }.sortedWith(compareByDescending<WitnessParticipant> { it.isPublicIp }.thenByDescending { it.tickCount })
+
     return WitnessData(
         tickCount = obj.optLong("tick_count", 0),
         epoch = obj.optLong("epoch", 0),
@@ -2412,6 +2462,7 @@ private fun parseWitness(obj: JSONObject): WitnessData {
                 )
             }
         } ?: emptyList(),
+        participants = participants,
     )
 }
 
