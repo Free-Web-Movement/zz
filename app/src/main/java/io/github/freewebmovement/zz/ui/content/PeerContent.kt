@@ -1785,13 +1785,25 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
         infoByAddr[addr] ?: WitnessParticipant(address = addr)
     }
 
-    // 按地址拉取币量（本地 API）
+    // 按地址拉取币量（本地 API）——只取数值，不显示 JSON/地址
     LaunchedEffect(allParticipants) {
         if (allParticipants.isEmpty()) return@LaunchedEffect
         val map = mutableMapOf<String, String>()
         for (p in allParticipants) {
             val bal = withContext(Dispatchers.IO) {
-                runCatching { rs.zz.coin.FwmcApi.getBalance(p.address) }.getOrDefault("")
+                runCatching {
+                    val raw = rs.zz.coin.FwmcApi.getBalance(p.address).trim()
+                    // 兼容 JSON 或纯数值；只取数值
+                    val v = if (raw.startsWith("{")) {
+                        val o = org.json.JSONObject(raw)
+                        o.optLong("balance", o.optLong("value", 0L))
+                    } else {
+                        raw.toLongOrNull() ?: 0L
+                    }
+                    val coins = v / 10_000_000_000L
+                    val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
+                    if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+                }.getOrDefault("")
             }
             if (bal.isNotEmpty()) map[p.address] = bal
         }
@@ -1856,20 +1868,23 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
         else -> "-"
     }
     val netLabel = if (p.isPublicIp) s.server.publicNet else s.server.privateNet
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("$netLabel  $ipLabel", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
-            Text(statusText, fontSize = 10.sp, color = statusColor)
-        }
-        val meta = listOfNotNull(
-            if (p.weight.isNotEmpty()) "weight ${p.weight}" else null,
-            if (p.isCurrent) "active" else null,
-        ).joinToString("  ")
-        if (meta.isNotEmpty()) {
-            Text(text = meta, fontSize = 10.sp, color = TextMuted)
-        }
-        if (!balance.isNullOrEmpty()) {
-            Text("$balance ZZ", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+    SelectionContainer {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$netLabel  $ipLabel", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                Text(statusText, fontSize = 10.sp, color = statusColor)
+            }
+            Text("钱包地址: ${p.address}", fontSize = 10.sp, color = TextMuted)
+            val meta = listOfNotNull(
+                if (p.weight.isNotEmpty()) "weight ${p.weight}" else null,
+                if (p.isCurrent) "active" else null,
+            ).joinToString("  ")
+            if (meta.isNotEmpty()) {
+                Text(text = meta, fontSize = 10.sp, color = TextMuted)
+            }
+            if (!balance.isNullOrEmpty()) {
+                Text("$balance zz", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
