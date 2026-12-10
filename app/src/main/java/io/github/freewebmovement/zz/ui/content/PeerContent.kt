@@ -1832,13 +1832,13 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
             Text("$netLabel  $ipLabel", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
             Text(statusText, fontSize = 10.sp, color = statusColor)
         }
-        Text(
-            text = "tick ${p.tickCount}" + (if (p.isFullTime) " (full)" else "") +
-                (if (p.weight.isNotEmpty()) "  weight ${p.weight}" else "") +
-                (if (p.isCurrent) "  active" else ""),
-            fontSize = 10.sp,
-            color = TextMuted,
-        )
+        val meta = listOfNotNull(
+            if (p.weight.isNotEmpty()) "weight ${p.weight}" else null,
+            if (p.isCurrent) "active" else null,
+        ).joinToString("  ")
+        if (meta.isNotEmpty()) {
+            Text(text = meta, fontSize = 10.sp, color = TextMuted)
+        }
         if (!balance.isNullOrEmpty()) {
             Text("$balance ZZ", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
         }
