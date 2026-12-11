@@ -167,8 +167,10 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
             // 主题设置
             ThemeRow()
 
-            // 纪元设置（测试模式 / 生产模式）
-            EpochRow(updatePage)
+            // 纪元设置（测试模式 / 生产模式）——仅 Debug 版本可见
+            if (io.github.freewebmovement.zz.BuildConfig.DEBUG) {
+                EpochRow(updatePage)
+            }
 
             ThemeDialogHost()
             LanguageDialogHost()

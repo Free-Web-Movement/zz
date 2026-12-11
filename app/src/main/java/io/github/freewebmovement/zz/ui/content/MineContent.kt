@@ -63,9 +63,13 @@ fun MinContent(
         PageType.MineNodeInfo -> NodeInfoScreen(
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
         )
-        PageType.MineEpoch -> EpochSettingsScreen(
-            onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
-        )
+        PageType.MineEpoch -> {
+            if (io.github.freewebmovement.zz.BuildConfig.DEBUG) {
+                EpochSettingsScreen(
+                    onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
+                )
+            }
+        }
         PageType.MineTrojan -> TrojanScreen(
             onBack = { updater(PageType.MineServer, ContentType.Stacked) },
         )
