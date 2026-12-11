@@ -1878,7 +1878,7 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
 private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io.github.freewebmovement.zz.ui.i18n.AppStrings) {
     val online = p.isOnline || p.isCurrent
     val statusColor = if (online) Color(0xFF2E7D32) else TextMuted
-    val statusText = if (online) "online" else "offline"
+    val statusText = if (online) s.common.online else s.common.unknown
     val ipLabel = when {
         p.ip.isNotEmpty() && p.port > 0 -> "${p.ip}:${p.port}"
         p.ip.isNotEmpty() -> p.ip
@@ -2485,11 +2485,13 @@ private fun parseWitness(obj: JSONObject): WitnessData {
         addAll(chainByAddr.keys)
         addAll(ringAll.map { it.nodeId }.filter { it.isNotEmpty() })
     }
+    val ringAddrSet = ringAll.map { it.nodeId }.filter { it.isNotEmpty() }.toSet()
     val participants = allAddrs.map { addr ->
         val tr = tickByAddr[addr]
         val cr = chainByAddr[addr]
         val ipPort = ipByAddr[addr]
         val ip = ipPort?.first ?: ""
+        val inRing = ringAddrSet.contains(addr)
         WitnessParticipant(
             address = addr,
             ip = ip,
@@ -2497,8 +2499,8 @@ private fun parseWitness(obj: JSONObject): WitnessData {
             isPublicIp = isPublicHost(ip),
             tickCount = tr?.tickCount ?: cr?.tickCount ?: 0,
             isFullTime = tr?.isFullTime ?: false,
-            isOnline = cr?.online ?: false,
-            isCurrent = cr?.isCurrent ?: false,
+            isOnline = cr?.online ?: inRing,
+            isCurrent = cr?.isCurrent ?: inRing,
             weight = cr?.weight ?: "",
         )
     }.sortedWith(compareByDescending<WitnessParticipant> { it.isPublicIp }.thenByDescending { it.tickCount })
