@@ -1760,8 +1760,9 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
     val s = LocalAppStrings.current
     var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var historyAddrs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    // 历史见证者（跨 epoch）+ 当前信息
+    // 历史见证者（跨 epoch）+ 当前在线状态
     LaunchedEffect(Unit) {
         val addrs = withContext(Dispatchers.IO) {
             runCatching {
@@ -1780,12 +1781,25 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
             }.getOrDefault(emptyList())
         }
         historyAddrs = addrs
+        onlineAddrs = withContext(Dispatchers.IO) {
+            runCatching {
+                val obj = org.json.JSONObject(rs.zz.coin.FwmcApi.getConnections())
+                val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
+                (0 until peers.length()).mapNotNull { i ->
+                    val p = peers.optJSONObject(i) ?: return@mapNotNull null
+                    val addr = p.optString("wallet_addr", "")
+                    val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                    if (connected && addr.isNotEmpty()) addr else null
+                }.toSet()
+            }.getOrDefault(emptySet())
+        }
     }
 
     val infoByAddr = w.participants.associateBy { it.address }
     val allAddrs = (historyAddrs + w.participants.map { it.address }).distinct()
     val allParticipants = allAddrs.map { addr ->
-        infoByAddr[addr] ?: WitnessParticipant(address = addr)
+        val base = infoByAddr[addr] ?: WitnessParticipant(address = addr)
+        if (onlineAddrs.contains(addr)) base.copy(isOnline = true) else base
     }
 
     // 按地址拉取币量（本地 API）——只取数值，不显示 JSON/地址
