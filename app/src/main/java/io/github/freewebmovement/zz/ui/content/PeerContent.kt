@@ -338,6 +338,37 @@ fun PeerContent() {
         return
     }
 
+    var section by remember { mutableStateOf<String?>(null) }
+    when (section) {
+        "epoch" -> {
+            Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg).verticalScroll(rememberScrollState())) {
+                SubPageHeader(s.peer.epoch, onBack = { section = null })
+                EpochCard(
+                    witness,
+                    onOpenChain = { showChain = true },
+                    onOpenTickList = { showTickList = true },
+                    onOpenRingMembers = { which -> showRingDetail = which },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            return
+        }
+        "seeds" -> {
+            SeedsScreen(seeds = seeds, balances = seedBalances, onBack = { section = null })
+            return
+        }
+        "chain" -> {
+            Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg).verticalScroll(rememberScrollState())) {
+                SubPageHeader(s.peer.blockChain, onBack = { section = null })
+                GenesisCard()
+                ExplorerCard(myAddress)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            return
+        }
+    }
+
+    // 网络主页：二级目录入口（数据量大，分开展示；种子服务器后续分页）
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -347,57 +378,79 @@ fun PeerContent() {
         when {
             !running -> SectionCard { Text(s.server.nodeNotRunningHint, color = TextSecondary) }
             errorMsg.isNotEmpty() -> SectionCard { Text(errorMsg, color = MaterialTheme.colorScheme.error) }
-            else -> {
-                // ① 纪元（含纪元状态、见证环、Tick 列表入口）
-                SectionHeader(s.peer.epoch)
-                EpochCard(
-                    witness,
-                    onOpenChain = { showChain = true },
-                    onOpenTickList = { showTickList = true },
-                    onOpenRingMembers = { which -> showRingDetail = which },
-                )
+        }
 
-                // ② 区块链信息
-                SectionHeader(s.peer.blockChain)
-                GenesisCard()
-                ExplorerCard(myAddress)
+        PeerMenuRow(title = s.peer.epoch, subtitle = s.peer.epochInfo.format(witness.epoch), onClick = { section = "epoch" })
+        PeerMenuRow(title = s.peer.witnessChain, subtitle = "", onClick = { showChain = true })
+        PeerMenuRow(title = s.peer.tickList, subtitle = s.peer.tickRecords.format(witness.tickRings.size), onClick = { showTickList = true })
+        PeerMenuRow(title = s.peer.seedServer, subtitle = "${seeds.size}", onClick = { section = "seeds" })
+        PeerMenuRow(title = s.peer.blockChain, subtitle = "", onClick = { section = "chain" })
+        PeerMenuRow(title = s.ledger.transactions, subtitle = "", onClick = { showData = true })
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
 
-                // ③ 种子服务器
-                SectionHeader(s.peer.seedServer)
-                SeedsCard(seeds, balances = seedBalances, onChanged = { /* refreshed on next poll */ })
+private data class DataEntry(val index: Int, val label: String, val icon: Int)
 
-                // ④ 账本数据（原「数据」tab，已并入网络页）
-                SectionHeader(s.tabs.data)
-                SectionCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showData = true }
-                            .padding(vertical = 8.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(id = io.github.freewebmovement.zz.R.drawable.ic_data),
-                            contentDescription = s.service.ledgerData,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(
-                                text = s.service.ledgerData,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = s.service.ledgerDataHint,
-                                fontSize = 11.sp,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        Text("  ›", color = TextMuted)
+@Composable
+private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = CardBg,
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+                    if (subtitle.isNotEmpty()) {
+                        Text(subtitle, fontSize = 11.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp), maxLines = 1)
                     }
+                }
+                Text("›", color = TextMuted, fontSize = 18.sp)
+            }
+        }
+    }
+}
+
+/** 种子服务器独立页面（后续数量多，支持分页）。 */
+@Composable
+private fun SeedsScreen(seeds: List<SeedRow>, balances: Map<String, Long>, onBack: () -> Unit) {
+    val s = LocalAppStrings.current
+    val pageSize = 20
+    var page by remember { mutableIntStateOf(0) }
+    val totalPages = maxOf(1, (seeds.size + pageSize - 1) / pageSize)
+    val safePage = page.coerceIn(0, totalPages - 1)
+    val pageItems = seeds.drop(safePage * pageSize).take(pageSize)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(io.github.freewebmovement.zz.ui.theme.WxBg)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        SubPageHeader(s.peer.seedServer, onBack = onBack)
+        SeedsCard(pageItems, balances = balances, onChanged = { /* refreshed on next poll */ })
+        if (totalPages > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { if (safePage > 0) page = safePage - 1 }, enabled = safePage > 0) {
+                    Text(s.common.back)
+                }
+                Text(
+                    "${safePage + 1} / $totalPages",
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                TextButton(onClick = { if (safePage < totalPages - 1) page = safePage + 1 }, enabled = safePage < totalPages - 1) {
+                    Text(">")
                 }
             }
         }
@@ -405,71 +458,20 @@ fun PeerContent() {
     }
 }
 
-private data class DataEntry(val index: Int, val label: String, val icon: Int)
-
 /** 网络 tab 内的账本数据：手机端用带图标的列表，不用 tab。 */
 @Composable
 private fun NetworkDataScreen(onBack: () -> Unit) {
     val s = LocalAppStrings.current
     val ledger = s.ledger
-    val items = listOf(
-        DataEntry(0, ledger.overview, io.github.freewebmovement.zz.R.drawable.ic_data),
-        DataEntry(1, ledger.transactions, io.github.freewebmovement.zz.R.drawable.ic_refresh),
-        DataEntry(2, ledger.epochs, io.github.freewebmovement.zz.R.drawable.ic_zodiac),
-        DataEntry(3, ledger.blocks, io.github.freewebmovement.zz.R.drawable.ic_app),
-        DataEntry(4, ledger.rings, io.github.freewebmovement.zz.R.drawable.ic_account),
-        DataEntry(5, ledger.rewards, io.github.freewebmovement.zz.R.drawable.ic_wallet),
-        DataEntry(6, ledger.balances, io.github.freewebmovement.zz.R.drawable.ic_briefcase),
-    )
-    var selected by remember { mutableStateOf<Int?>(null) }
-
-    if (selected == null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(io.github.freewebmovement.zz.ui.theme.WxBg)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            SubPageHeader(s.tabs.data, onBack)
-            SectionCard {
-                items.forEachIndexed { i, item ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selected = item.index }
-                            .padding(vertical = 12.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(id = item.icon),
-                            contentDescription = item.label,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                        Text(
-                            text = item.label,
-                            fontSize = 15.sp,
-                            color = TextPrimary,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp),
-                        )
-                        Text("  ›", color = TextMuted)
-                    }
-                    if (i < items.lastIndex) Divider()
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-    } else {
-        val current = selected!!
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(io.github.freewebmovement.zz.ui.theme.WxBg),
-        ) {
-            SubPageHeader(items[current].label, onBack = { selected = null })
-            Box(modifier = Modifier.weight(1f)) {
-                DataContent(tab = current, onTabChange = { selected = it })
-            }
+    // 只保留交易
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(io.github.freewebmovement.zz.ui.theme.WxBg),
+    ) {
+        SubPageHeader(s.ledger.transactions, onBack = onBack)
+        Box(modifier = Modifier.weight(1f)) {
+            DataContent(tab = 1, onTabChange = { })
         }
     }
 }
