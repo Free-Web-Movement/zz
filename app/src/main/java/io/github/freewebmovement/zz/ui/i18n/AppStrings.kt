@@ -142,6 +142,11 @@ data class ContactsStrings(
     val deleteContact: String,
     val deleteConfirm: String,
     val nodeTemplate: String,
+    val online: String,
+    val offline: String,
+    val tapToShowAddress: String,
+    val walletAddress: String,
+    val balance: String,
 )
 
 /** 聊天页 */

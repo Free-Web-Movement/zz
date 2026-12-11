@@ -60,6 +60,11 @@ val StringsZh = AppStrings(
         deleteContact = "删除联系人",
         deleteConfirm = "确定删除 %s 吗？",
         nodeTemplate = "节点 %s..",
+        online = "在线",
+        offline = "离线",
+        tapToShowAddress = "点击显示钱包地址",
+        walletAddress = "钱包地址",
+        balance = "余额",
     ),
     message = MessageStrings(
         title = "聊天",

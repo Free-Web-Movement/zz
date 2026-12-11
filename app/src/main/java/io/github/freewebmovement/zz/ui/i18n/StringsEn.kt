@@ -59,6 +59,11 @@ val StringsEn = AppStrings(
         deleteContact = "Delete contact",
         deleteConfirm = "Delete %s?",
         nodeTemplate = "Node %s..",
+        online = "Online",
+        offline = "Offline",
+        tapToShowAddress = "Tap to show wallet address",
+        walletAddress = "Wallet address",
+        balance = "Balance",
     ),
     message = MessageStrings(
         title = "Chat",

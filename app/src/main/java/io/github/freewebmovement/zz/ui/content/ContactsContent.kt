@@ -67,6 +67,9 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
     val running = node.running
     val scope = rememberCoroutineScope()
     var contacts by remember { mutableStateOf<List<ContactRow>>(emptyList()) }
+    var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var revealed by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ContactRow?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -74,6 +77,31 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
     androidx.compose.runtime.LaunchedEffect(running, refresh) {
         if (!running) return@LaunchedEffect
         contacts = parseContacts(FwmcApi.getContacts())
+        onlineAddrs = runCatching {
+            val obj = JSONObject(FwmcApi.getConnections())
+            val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
+            (0 until peers.length()).mapNotNull { i ->
+                val p = peers.optJSONObject(i) ?: return@mapNotNull null
+                val addr = p.optString("wallet_addr", "")
+                val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                if (connected && addr.isNotEmpty()) addr else null
+            }.toSet()
+        }.getOrDefault(emptySet())
+        val map = mutableMapOf<String, String>()
+        for (c in contacts) {
+            val bal = runCatching {
+                val raw = FwmcApi.getBalance(c.address).trim()
+                val v = if (raw.startsWith("{")) {
+                    val o = JSONObject(raw)
+                    o.optLong("balance", o.optLong("value", 0L))
+                } else raw.toLongOrNull() ?: 0L
+                val coins = v / 10_000_000_000L
+                val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
+                if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+            }.getOrDefault("")
+            if (bal.isNotEmpty()) map[c.address] = bal
+        }
+        balances = map
     }
 
     Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg)) {
@@ -98,6 +126,8 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
             contacts.isEmpty() -> EmptyHint(s.contacts.noContacts)
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(contacts, key = { it.address }) { c ->
+                    val isOnline = onlineAddrs.contains(c.address)
+                    val isRevealed = revealed.contains(c.address)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -106,16 +136,45 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                             .clickable { onOpenChat(c.address, c.name.ifEmpty { c.address.take(12) }) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
-                        Avatar(name = c.name.ifEmpty { c.address }, dataUri = null, size = 42.dp)
+                        Avatar(name = c.name.ifEmpty { c.address }, dataUri = c.avatar, size = 46.dp)
                         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = c.name.ifEmpty { s.contacts.nodeTemplate.format(c.address.take(8)) },
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = if (isOnline) "  ● ${s.contacts.online}" else "  ○ ${s.contacts.offline}",
+                                    fontSize = 11.sp,
+                                    color = if (isOnline) androidx.compose.ui.graphics.Color(0xFF2E7D32) else TextMuted,
+                                    maxLines = 1,
+                                )
+                            }
                             Text(
-                                text = c.name.ifEmpty { s.contacts.nodeTemplate.format(c.address.take(8)) },
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary,
+                                text = if (isRevealed) "${s.contacts.walletAddress}: ${c.address}" else s.contacts.tapToShowAddress,
+                                fontSize = 12.sp,
+                                color = if (isRevealed) TextSecondary else TextMuted,
                                 maxLines = 1,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .clickable {
+                                        revealed = if (isRevealed) revealed - c.address else revealed + c.address
+                                    },
                             )
-                            MonoText(text = c.address, fontSize = 11, color = TextMuted, maxLines = 1)
+                            val bal = balances[c.address]
+                            if (!bal.isNullOrEmpty()) {
+                                Text(
+                                    text = "${s.contacts.balance}: $bal zz",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                         }
                         UnreadBadge(c.unread)
                         Text(
