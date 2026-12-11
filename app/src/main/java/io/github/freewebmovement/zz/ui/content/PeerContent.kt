@@ -719,7 +719,7 @@ private fun StaticFileCard() {
         }
     }
 
-    SectionCard(title = s.peer.webStaticServer) {
+    SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(s.common.enable, fontSize = 14.sp, color = TextPrimary)
@@ -1637,12 +1637,13 @@ private fun TickRingListScreen(witness: WitnessData, onBack: () -> Unit) {
             .background(io.github.freewebmovement.zz.ui.theme.WxBg)
             .verticalScroll(rememberScrollState()),
     ) {
-        SubPageHeader(title = s.peer.tickList, onBack = onBack)
+        val headerTitle = if (witness.tickRings.isEmpty()) s.peer.tickList else s.peer.tickRecords.format(witness.tickRings.size)
+        SubPageHeader(title = headerTitle, onBack = onBack)
 
         if (witness.tickRings.isEmpty()) {
             SectionCard { Text(s.peer.noTickRecords, fontSize = 13.sp, color = TextSecondary) }
         } else {
-            SectionCard(title = s.peer.tickRecords.format(witness.tickRings.size)) {
+            SectionCard {
                 witness.tickRings.forEach { tr ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1819,8 +1820,8 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
             .background(io.github.freewebmovement.zz.ui.theme.WxBg)
             .verticalScroll(rememberScrollState()),
     ) {
-        SubPageHeader(title = s.peer.witnessChain, onBack = onBack)
-        SectionCard(title = s.peer.witnessChainTemplate.format(allParticipants.size)) {
+        SubPageHeader(title = s.peer.witnessChainTemplate.format(allParticipants.size), onBack = onBack)
+        SectionCard {
             if (allParticipants.isEmpty()) {
                 Text(s.common.empty, fontSize = 12.sp, color = TextMuted)
             } else {
@@ -1903,7 +1904,7 @@ private fun MemberListCard(
     items: List<MemberItem>,
     emptyHint: String,
 ) {
-    SectionCard(title = title) {
+    SectionCard {
         if (items.isEmpty()) {
             Text(emptyHint, fontSize = 12.sp, color = TextMuted)
         } else {
