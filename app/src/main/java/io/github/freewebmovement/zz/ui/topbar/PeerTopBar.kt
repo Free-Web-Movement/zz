@@ -24,7 +24,9 @@ fun PeerTopBar(
     stacked: ContentType,
     updater: (page: PageType, value: ContentType) -> Unit
 ) {
-    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    // 二级页面已有自己的 SubPageHeader，避免与顶栏标题重复占空间
+    if (stacked == ContentType.Stacked) return
+
     CenterAlignedTopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = io.github.freewebmovement.zz.ui.theme.CardBg,
@@ -33,18 +35,7 @@ fun PeerTopBar(
         title = {
             Text(getTitle(selectedTab))
         },
-        navigationIcon = {
-            IconButton(onClick = {
-                updater(PageType.MineMain, ContentType.NonStacked)
-            }) {
-                if (stacked == ContentType.Stacked) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = s.common.back
-                    )
-                }
-            }
-        },
+        navigationIcon = {},
     )
 }
 

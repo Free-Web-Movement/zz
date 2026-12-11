@@ -16,6 +16,7 @@ import io.github.freewebmovement.zz.ui.topbar.SessionTopBar
 fun TopBar(
     selectedTab: TabType,
     stacked: ContentType,
+    page: PageType,
     updater: (page: PageType, value: ContentType) -> Unit
 ) {
     when (selectedTab) {
@@ -23,20 +24,20 @@ fun TopBar(
         TabType.Contacts -> SessionTopBar(selectedTab, stacked)
         TabType.Peers -> PeerTopBar(selectedTab, stacked, updater)
         TabType.Service -> ServiceTopBar(selectedTab)
-        TabType.Mine -> MineTopBar(selectedTab, stacked, updater)
+        TabType.Mine -> MineTopBar(selectedTab, stacked, page, updater)
     }
 }
 
 @Preview
 @Composable
 private fun Preview() {
-    TopBar(TabType.Sessions, ContentType.NonStacked) { _, _ ->
+    TopBar(TabType.Sessions, ContentType.NonStacked, PageType.MineMain) { _, _ ->
     }
 }
 
 @Preview
 @Composable
 private fun Preview_Stacked() {
-    TopBar(TabType.Sessions, ContentType.Stacked) { _, _ ->
+    TopBar(TabType.Sessions, ContentType.Stacked, PageType.MineMain) { _, _ ->
     }
 }

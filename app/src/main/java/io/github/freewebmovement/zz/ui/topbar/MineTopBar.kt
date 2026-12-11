@@ -46,8 +46,12 @@ fun share(title: String, uri: String, context: Context) {
 fun MineTopBar(
     selectedTab: TabType,
     stacked: ContentType,
+    page: PageType,
     updater: (page: PageType, value: ContentType) -> Unit
 ) {
+    // 去掉“我的”顶栏：主页面直接展示分区内容，二级页面使用自己的标题栏
+    return
+
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     var showDropDownMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -58,12 +62,6 @@ fun MineTopBar(
     val shareServerString = s.mine.shareServer
     val shareApkString = s.mine.shareApk
     val noIpStr = s.mine.noPublicIp
-//    val i = Intent(Intent.ACTION_SEND)
-//    if (uri != "") {
-//        i.setType("text/plain")
-//        i.putExtra(Intent.EXTRA_SUBJECT, title)
-//        i.putExtra(Intent.EXTRA_TEXT, "$uri/app/download/apk")
-//    }
     CenterAlignedTopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = io.github.freewebmovement.zz.ui.theme.CardBg,
@@ -72,19 +70,7 @@ fun MineTopBar(
         title = {
             Text(getTitle(selectedTab))
         },
-        navigationIcon = {
-            IconButton(onClick = {
-                updater(PageType.MineMain, ContentType.NonStacked)
-            }) {
-                if (stacked == ContentType.Stacked) {
-
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = s.common.back
-                    )
-                }
-            }
-        },
+        navigationIcon = {},
         actions = {
             IconButton(onClick = {
                 showDropDownMenu = true
@@ -137,6 +123,6 @@ fun MineTopBar(
 @Preview
 @Composable
 private fun Preview() {
-    MineTopBar(TabType.Sessions, ContentType.NonStacked) { _, _ ->
+    MineTopBar(TabType.Sessions, ContentType.NonStacked, PageType.MineMain) { _, _ ->
     }
 }

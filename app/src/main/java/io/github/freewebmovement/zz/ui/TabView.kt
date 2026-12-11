@@ -26,6 +26,7 @@ fun TabView() {
         TopBar(
             selectedTab = selectedTab,
             stacked = stacked,
+            page = page,
             updater = { vPage, vStacked ->
                 stacked = vStacked
                 page = vPage
