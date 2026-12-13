@@ -20,9 +20,7 @@ class MainApplication : Application() {
         app = MyApp.new(this)
         io.github.freewebmovement.android.noui.SeedList.ensure(this, File(app.fwmcRootDir()))
         rs.zz.coin.FwmcApi.initDataDir(app.fwmcRootDir())
-        if (!io.github.freewebmovement.android.noui.TrojanService.running) {
-            io.github.freewebmovement.android.noui.SystemStatusNotifier.showIdle(this)
-        }
+        io.github.freewebmovement.android.noui.SystemStatusNotifier.showIdle(this)
         super.onCreate()
     }
 

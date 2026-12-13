@@ -16,16 +16,15 @@ import io.github.freewebmovement.peer.system.KVSettings
 import io.github.freewebmovement.peer.system.Preference
 
 /**
- * Single ongoing control-bar notification shared by the fwmc node and the
- * Trojan VPN. The expanded view lists every service on its own row, with the
- * node listening port / current epoch and per-service quick controls.
+ * Single ongoing control-bar notification for the fwmc node. The expanded view
+ * lists every service on its own row, with the node listening port / current
+ * epoch and per-service quick controls.
  */
 object SystemStatusNotifier {
     const val NOTIFICATION_ID = 100
 
     private const val CHANNEL_ID = "zz_status_v5"
     private const val LEGACY_NODE_ID = 1
-    private const val LEGACY_TROJAN_ID = 2
 
     private const val COLOR_RUNNING = 0xFF2E7D32.toInt()
     private const val COLOR_STOPPED = 0xFF8A8A8A.toInt()
@@ -55,15 +54,6 @@ object SystemStatusNotifier {
     private var tickCount = 0L
 
     @Volatile
-    private var trojanRunning = false
-
-    @Volatile
-    private var trojanStatus = "已停止"
-
-    @Volatile
-    private var trojanDetail = ""
-
-    @Volatile
     private var keepIdle = false
 
     fun ensureChannel(context: Context) {
@@ -74,7 +64,7 @@ object SystemStatusNotifier {
                 "Zz 后台服务",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "节点与 Trojan 的运行状态和快捷控制"
+                description = "节点与服务的运行状态和快捷控制"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)
@@ -82,7 +72,6 @@ object SystemStatusNotifier {
             nm.createNotificationChannel(channel)
         }
         nm.cancel(LEGACY_NODE_ID)
-        nm.cancel(LEGACY_TROJAN_ID)
     }
 
     /** Posts the control bar even before a service starts. */
@@ -122,16 +111,7 @@ object SystemStatusNotifier {
         refresh(context)
     }
 
-    fun setTrojan(context: Context, running: Boolean, status: String, detail: String = "") {
-        trojanRunning = running
-        trojanStatus = status
-        trojanDetail = detail
-        refresh(context)
-    }
-
     fun isNodeRunning(): Boolean = nodeRunning
-
-    fun isTrojanRunning(): Boolean = trojanRunning
 
     fun nodePortValue(): Int = nodePort
 
@@ -139,12 +119,10 @@ object SystemStatusNotifier {
 
     fun nodeStatusValue(): String = nodeStatus
 
-    fun trojanStatusValue(): String = trojanStatus
-
     fun refresh(context: Context) {
         ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nodeRunning || trojanRunning || keepIdle) {
+        if (nodeRunning || keepIdle) {
             runCatching { nm.notify(NOTIFICATION_ID, build(context)) }
         } else {
             runCatching { nm.cancel(NOTIFICATION_ID) }
@@ -157,7 +135,7 @@ object SystemStatusNotifier {
         val webEnabled = readWebEnabled()
         val webRunning = webEnabled && nodeRunning
         val zzSummary = summaryText(webRunning)
-        val summary = overallSummary(zzSummary)
+        val summary = zzSummary
         val accent = accentColor()
 
         val openIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -181,7 +159,7 @@ object SystemStatusNotifier {
             .setContentTitle("Zz 服务")
             .setContentText(summary)
             .setColor(accent)
-            .setOngoing(nodeRunning || trojanRunning)
+            .setOngoing(nodeRunning)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -205,30 +183,22 @@ object SystemStatusNotifier {
         rv.setTextViewText(R.id.zz_title, "Zz 服务")
         rv.setTextColor(R.id.zz_title, accent)
         rv.setTextViewText(R.id.zz_summary, zzSummary)
-        rv.setTextViewText(R.id.zz_external_title, "外接服务")
-        rv.setTextColor(R.id.zz_external_title, accent)
         val socksRunning = false
         val frpRunning = false
         val anyZzAddon = socksRunning || frpRunning
         rv.setViewVisibility(R.id.zz_addon_label, if (anyZzAddon) View.VISIBLE else View.GONE)
         rv.setViewVisibility(R.id.zz_socks_row, if (socksRunning) View.VISIBLE else View.GONE)
         rv.setViewVisibility(R.id.zz_frp_row, if (frpRunning) View.VISIBLE else View.GONE)
-        rv.setViewVisibility(
-            R.id.zz_external_box,
-            if (trojanRunning) View.VISIBLE else View.GONE,
-        )
 
         rv.setInt(R.id.zz_node_action, "setBackgroundColor", accent)
         rv.setInt(R.id.zz_web_action, "setBackgroundColor", accent)
         rv.setInt(R.id.zz_socks_action, "setBackgroundColor", accent)
         rv.setInt(R.id.zz_frp_action, "setBackgroundColor", accent)
-        rv.setInt(R.id.zz_trojan_action, "setBackgroundColor", accent)
 
         bindSettings(rv, context, R.id.zz_node_settings, "node", 5, accent, "设置基础节点")
         bindSettings(rv, context, R.id.zz_web_settings, "web", 6, accent, "设置 Web")
         bindSettings(rv, context, R.id.zz_socks_settings, "socks", 7, accent, "设置 SOCKS")
         bindSettings(rv, context, R.id.zz_frp_settings, "frp", 8, accent, "设置 FRP")
-        bindSettings(rv, context, R.id.zz_trojan_settings, "trojan", 9, accent, "设置 Trojan")
 
         // Zz base node: listening port + current epoch.
         rv.setTextViewText(R.id.zz_node_status, nodeStatus)
@@ -241,7 +211,7 @@ object SystemStatusNotifier {
         rv.setContentDescription(R.id.zz_node_action, if (nodeRunning) "停止节点" else "启动节点")
         rv.setOnClickPendingIntent(
             R.id.zz_node_action,
-            servicePending(context, nodeRunning, node = true),
+            servicePending(context, nodeRunning),
         )
 
         // Web is the HTTP service and shares the node port.
@@ -271,23 +241,6 @@ object SystemStatusNotifier {
         rv.setViewVisibility(R.id.zz_frp_info, View.GONE)
         rv.setViewVisibility(R.id.zz_frp_action, View.GONE)
 
-        // Trojan (value-added service, independent from Zz).
-        rv.setTextViewText(R.id.zz_trojan_status, trojanStatus)
-        rv.setTextColor(R.id.zz_trojan_status, if (trojanRunning) COLOR_RUNNING else COLOR_STOPPED)
-        rv.setTextViewText(R.id.zz_trojan_info, trojanDetail)
-        rv.setImageViewResource(
-            R.id.zz_trojan_action,
-            if (trojanRunning) R.drawable.ic_zz_pause else R.drawable.ic_zz_play,
-        )
-        rv.setContentDescription(
-            R.id.zz_trojan_action,
-            if (trojanRunning) "停止 Trojan" else "启动 Trojan",
-        )
-        rv.setOnClickPendingIntent(
-            R.id.zz_trojan_action,
-            servicePending(context, trojanRunning, node = false),
-        )
-
         return rv
     }
 
@@ -299,9 +252,6 @@ object SystemStatusNotifier {
         append(" · Web ")
         append(if (webRunning) "运行中" else "已停止")
     }
-
-    private fun overallSummary(zzSummary: String): String =
-        if (trojanRunning) "$zzSummary · 外接：Trojan 运行中" else zzSummary
 
     private fun nodeInfo(): String = buildString {
         append("监听 ")
@@ -364,17 +314,11 @@ object SystemStatusNotifier {
         )
     }
 
-    private fun servicePending(context: Context, running: Boolean, node: Boolean): PendingIntent {
-        val intent = if (node) {
-            Intent(context, FwmcService::class.java).apply {
-                action = if (running) FwmcService.ACTION_STOP else FwmcService.ACTION_START
-            }
-        } else {
-            Intent(context, TrojanService::class.java).apply {
-                action = if (running) TrojanService.ACTION_STOP else TrojanService.ACTION_START
-            }
+    private fun servicePending(context: Context, running: Boolean): PendingIntent {
+        val intent = Intent(context, FwmcService::class.java).apply {
+            action = if (running) FwmcService.ACTION_STOP else FwmcService.ACTION_START
         }
-        val requestCode = if (node) 2 else 3
+        val requestCode = 2
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         return if (!running && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             PendingIntent.getForegroundService(context, requestCode, intent, flags)
