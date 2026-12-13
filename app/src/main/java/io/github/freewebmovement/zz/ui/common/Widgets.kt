@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,12 +28,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.freewebmovement.zz.R
 import io.github.freewebmovement.zz.ui.theme.BadgeRed
 import io.github.freewebmovement.zz.ui.theme.CardBg
 import io.github.freewebmovement.zz.ui.theme.LineColor
@@ -68,11 +71,11 @@ fun SectionCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 1.dp),
         color = CardBg,
         shape = RoundedCornerShape(10.dp),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
             if (title != null || trailing != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -87,7 +90,7 @@ fun SectionCard(
                     )
                     if (trailing != null) trailing()
                 }
-                Box(modifier = Modifier.padding(bottom = 6.dp))
+                Box(modifier = Modifier.padding(bottom = 2.dp))
             }
             content()
         }
@@ -100,7 +103,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         text = text,
         fontSize = 12.sp,
         color = TextSecondary,
-        modifier = modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp),
+        modifier = modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
     )
 }
 
@@ -178,7 +181,7 @@ fun UnreadBadge(count: Int) {
  * otherwise renders the first character of [name] on a stable colored circle.
  */
 @Composable
-fun Avatar(name: String, dataUri: String?, size: Dp) {
+fun Avatar(name: String, dataUri: String?, size: Dp, status: Boolean? = null) {
     val bitmap = remember(dataUri) {
         runCatching {
             val b64 = dataUri?.takeIf { it.startsWith("data:image") }?.substringAfter("base64,", "")
@@ -190,27 +193,30 @@ fun Avatar(name: String, dataUri: String?, size: Dp) {
         }.getOrNull()
     }
     val shownName = name.ifEmpty { "?" }
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = shownName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size).clip(CircleShape),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(avatarColor(shownName)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = shownName.take(1).uppercase(),
-                color = Color.White,
-                fontSize = (size.value / 2.2f).sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
+    Box {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = shownName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size).clip(CircleShape),
+            )
+        } else {
+            Image(
+                painter = painterResource(id = R.drawable.ic_default_avatar),
+                contentDescription = shownName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size).clip(CircleShape),
+            )
+        }
+        if (status != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(size * 0.30f)
+                    .clip(CircleShape)
+                    .background(if (status) OnlineGreen else Color(0xFFBDBDBD))
+                    .border(2.dp, Color.White, CircleShape),
             )
         }
     }
@@ -269,7 +275,7 @@ fun Divider() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
+            .padding(vertical = 2.dp)
             .height(0.5.dp)
             .background(LineColor),
     )
@@ -277,7 +283,7 @@ fun Divider() {
 
 @Composable
 fun KeyValueRow(key: String, value: String, mono: Boolean = true) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(
             text = key,
             fontSize = 12.sp,

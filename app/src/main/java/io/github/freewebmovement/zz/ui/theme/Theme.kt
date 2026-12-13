@@ -1,6 +1,7 @@
 package io.github.freewebmovement.zz.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -12,6 +13,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import io.github.freewebmovement.peer.interfaces.IPreference
 
 /** 当前主题状态（全局单例），切换即时生效并持久化。 */
@@ -59,7 +62,10 @@ private fun schemeOf(p: ThemePreset) = lightColorScheme(
     error = BadgeRed,
 )
 
-private const val UI_SCALE = 0.85f
+private const val UI_SCALE = 1.0f
+
+/** 全局字体放大系数（只影响 sp 文本，不改变 dp 布局）。 */
+private const val FONT_SCALE_BOOST = 1.12f
 
 @Composable
 fun ZzTheme(
@@ -71,13 +77,23 @@ fun ZzTheme(
     CompositionLocalProvider(
         LocalDensity provides Density(
             density = density.density * UI_SCALE,
-            fontScale = density.fontScale,
+            fontScale = density.fontScale * FONT_SCALE_BOOST,
         )
     ) {
         MaterialTheme(
             colorScheme = schemeOf(AppTheme.preset),
             typography = Typography,
-            content = content
-        )
+        ) {
+            // 文本不再继承 24sp 的固定行高：按字号使用字体自然行高，
+            // 并去掉字符间距，避免小字号文本上下/字间出现大片空白。
+            CompositionLocalProvider(
+                LocalTextStyle provides Typography.bodyLarge.copy(
+                    lineHeight = TextUnit.Unspecified,
+                    letterSpacing = 0.sp,
+                )
+            ) {
+                content()
+            }
+        }
     }
 }

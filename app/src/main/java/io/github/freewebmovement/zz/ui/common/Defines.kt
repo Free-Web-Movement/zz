@@ -30,8 +30,8 @@ enum class PageType(i: Int) {
     MineStaticFile(0x4C), MineWeights(0x4D), MineWeightTable(0x4E),
     MineConnections(0x4F),
     MineNodeInfo(0x52),
+    MineHelp(0x53),
     MineEpoch(0x50),
-    MineTrojan(0x51),
 
     DataMain(0x60),
     ServiceMain(0x70),

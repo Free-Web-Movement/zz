@@ -12,8 +12,9 @@ import io.github.freewebmovement.zz.ui.content.user.WeightTableScreen
 import io.github.freewebmovement.zz.ui.content.user.ConnectionsScreen
 import io.github.freewebmovement.zz.ui.content.user.NodeInfoScreen
 import io.github.freewebmovement.zz.ui.content.user.EpochSettingsScreen
+import io.github.freewebmovement.zz.ui.content.user.HelpScreen
+import io.github.freewebmovement.zz.ui.content.user.AboutScreen
 import io.github.freewebmovement.zz.ui.content.user.ProfileEditor
-import io.github.freewebmovement.zz.ui.content.user.TrojanScreen
 import io.github.freewebmovement.zz.ui.content.user.UserProfileEditor
 
 @Composable
@@ -45,7 +46,6 @@ fun MinContent(
         )
         PageType.MineServer -> ServerScreen(
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
-            onOpenTrojan = { updater(PageType.MineTrojan, ContentType.Stacked) },
         )
         PageType.MineStaticFile -> StaticFileScreen(
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
@@ -63,6 +63,12 @@ fun MinContent(
         PageType.MineNodeInfo -> NodeInfoScreen(
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
         )
+        PageType.MineHelp -> HelpScreen(
+            onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
+        )
+        PageType.MineAbout -> AboutScreen(
+            onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
+        )
         PageType.MineEpoch -> {
             if (io.github.freewebmovement.zz.BuildConfig.DEBUG) {
                 EpochSettingsScreen(
@@ -70,9 +76,6 @@ fun MinContent(
                 )
             }
         }
-        PageType.MineTrojan -> TrojanScreen(
-            onBack = { updater(PageType.MineServer, ContentType.Stacked) },
-        )
         else -> {
         }
     }

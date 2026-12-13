@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -73,7 +75,12 @@ import rs.zz.coin.FwmcApi
 
 @Composable
 fun MineMain(updatePage: (value: PageType) -> Unit) {
-    Column(modifier = Modifier.background(WxBg).verticalScroll(rememberScrollState())) {
+    Column(
+        modifier = Modifier
+            .background(WxBg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState()),
+    ) {
         val app = MainApplication.getApp()
         val settings = app.settings
         val s = LocalAppStrings.current
@@ -97,9 +104,15 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
             }
             val ctx2 = LocalContext.current
             androidx.compose.runtime.LaunchedEffect(acctId, mineRefreshSignal) {
-                if (acctId.isEmpty()) return@LaunchedEffect
+                // 本地 profile 与帐号会话无关：会话为空时用节点地址。
+                val profileKey = acctId.ifEmpty {
+                    runCatching {
+                        JSONObject(rs.zz.coin.FwmcApi.getData()).optString("my_address")
+                    }.getOrDefault("")
+                }
+                if (profileKey.isEmpty()) return@LaunchedEffect
                 runCatching {
-                    val p = JSONObject(rs.zz.coin.FwmcApi.getProfile(acctId))
+                    val p = JSONObject(rs.zz.coin.FwmcApi.getProfile(profileKey))
                     val prof = p.optJSONObject("profile")
                     if (prof != null) {
                         val nm = prof.optString("nickname").ifEmpty { prof.optString("name") }
@@ -107,7 +120,7 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                         intro = prof.optString("notes").ifEmpty { intro }
                         val av = prof.optString("avatar_path")
                         if (av.startsWith("data:image/")) {
-                            imageUri = AvatarLocalStore.fromDataUrl(ctx2, acctId, av)
+                            imageUri = AvatarLocalStore.fromDataUrl(ctx2, profileKey, av)
                         }
                     }
                 }
@@ -134,7 +147,7 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                 Text(s.mine.multiWallet + "  ›", fontSize = 13.sp, color = TextSecondary)
             }, onClick = { updatePage(PageType.MineWallet) })
 
-            // ── 二、节点信息（资源与服务） ──
+            // ── 二、本地节点信息 ──
             SectionTitle(s.mine.currentNodeWeight)
 
             // 节点配置
@@ -174,6 +187,11 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
 
             ThemeDialogHost()
             LanguageDialogHost()
+
+            // ── 四、帮助与关于 ──
+            SectionTitle(s.mine.helpAboutGroup)
+            HelpRow(updatePage)
+            AboutRow(updatePage)
         }
     }
 }
@@ -186,7 +204,10 @@ private fun SectionTitle(title: String) {
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
         color = TextMuted,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 
@@ -335,7 +356,7 @@ private fun PeerIdCard() {
 private fun ServerRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
-    RowItem2(label = s.mine.serverRow, icon = R.drawable.ic_server, trailing = {
+    RowItem2(label = s.mine.serverRow, icon = R.drawable.ic_dns, trailing = {
         Text(
             text = if (node.running) s.mine.runningTemplate.format(node.port) else s.mine.notRunning,
             fontSize = 13.sp,
@@ -351,7 +372,7 @@ private fun StaticFileRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
     val app = MainApplication.getApp()
     val enabled = app.settings.network.staticFileEnabled
-    RowItem2(label = s.mine.staticFileRow, icon = R.drawable.ic_mine_local_server_share, trailing = {
+    RowItem2(label = s.mine.staticFileRow, icon = R.drawable.ic_server, trailing = {
         Text(if (enabled) s.common.enabled else s.common.disabled, fontSize = 13.sp, color = TextSecondary)
         Text("  ›", color = TextMuted)
     }, onClick = { updatePage(PageType.MineStaticFile) })
@@ -394,16 +415,34 @@ private fun WeightsRow(updatePage: (value: PageType) -> Unit) {
 @Composable
 private fun NodeInfoRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
-    RowItem2(label = s.nodeInfo.title, icon = R.drawable.ic_server, trailing = {
+    RowItem2(label = s.nodeInfo.title, icon = R.drawable.ic_devices, trailing = {
         Text("  ›", color = TextMuted)
     }, onClick = { updatePage(PageType.MineNodeInfo) })
+}
+
+/** 帮助入口。 */
+@Composable
+private fun HelpRow(updatePage: (value: PageType) -> Unit) {
+    val s = LocalAppStrings.current
+    RowItem2(label = s.mine.helpRow, icon = R.drawable.ic_help, trailing = {
+        Text("  ›", color = TextMuted)
+    }, onClick = { updatePage(PageType.MineHelp) })
+}
+
+/** 关于入口。 */
+@Composable
+private fun AboutRow(updatePage: (value: PageType) -> Unit) {
+    val s = LocalAppStrings.current
+    RowItem2(label = s.mine.aboutRow, icon = R.drawable.ic_info, trailing = {
+        Text("  ›", color = TextMuted)
+    }, onClick = { updatePage(PageType.MineAbout) })
 }
 
 /** 节点连接情况入口。 */
 @Composable
 private fun ConnectionsRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
-    RowItem2(label = s.mine.connectionRow, icon = R.drawable.ic_server, trailing = {
+    RowItem2(label = s.mine.connectionRow, icon = R.drawable.ic_port, trailing = {
         Text("  ›", color = TextMuted)
     }, onClick = { updatePage(PageType.MineConnections) })
 }
@@ -423,7 +462,7 @@ private fun EpochRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
     val app = MainApplication.getApp()
     val testMode = app.settings.debug.epochTestMode
-    RowItem2(label = s.epoch.rowTitle, icon = R.drawable.ic_settings, trailing = {
+    RowItem2(label = s.epoch.rowTitle, icon = R.drawable.ic_clock, trailing = {
         Text(
             text = if (testMode) {
                 s.epoch.testModeTemplate.format(app.settings.debug.epochTickSeconds)
@@ -441,7 +480,7 @@ private fun EpochRow(updatePage: (value: PageType) -> Unit) {
 @Composable
 private fun ThemeRow() {
     val s = LocalAppStrings.current
-    RowItem2(label = s.mine.themeRow, icon = R.drawable.ic_settings, trailing = {
+    RowItem2(label = s.mine.themeRow, icon = R.drawable.ic_palette, trailing = {
         Text(io.github.freewebmovement.zz.ui.theme.localizedPresetLabel(io.github.freewebmovement.zz.ui.theme.AppTheme.index), fontSize = 13.sp, color = TextSecondary)
         Text("  ›", color = TextMuted)
     }, onClick = { showThemeDialog.value = true })
@@ -511,7 +550,7 @@ private val showLanguageDialog = mutableStateOf(false)
 @Composable
 private fun LanguageRow() {
     val s = LocalAppStrings.current
-    RowItem2(label = s.settings.language, icon = R.drawable.ic_settings, trailing = {
+    RowItem2(label = s.settings.language, icon = R.drawable.ic_translate, trailing = {
         Text(languageLabel(s.settings), fontSize = 13.sp, color = TextSecondary)
         Text("  ›", color = TextMuted)
     }, onClick = { showLanguageDialog.value = true })
@@ -581,17 +620,23 @@ private fun RowItem2(
             .fillMaxWidth()
             .background(CardBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         if (icon != 0) {
             Icon(
                 painter = painterResource(id = icon),
                 contentDescription = null,
                 tint = AppTheme.preset.primary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
-        Text(label, fontSize = 15.sp, color = TextPrimary, modifier = Modifier.weight(1f).padding(start = if (icon != 0) 12.dp else 0.dp))
+        Text(
+            label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary,
+            modifier = Modifier.weight(1f).padding(start = if (icon != 0) 12.dp else 0.dp),
+        )
         trailing()
     }
 }
@@ -659,7 +704,7 @@ private fun WalletEntryCard(onClick: () -> Unit) {
 @Composable
 private fun WeightTableRow(updatePage: (value: PageType) -> Unit) {
     val s = LocalAppStrings.current
-    RowItem2(label = s.mine.weightTableRow, icon = R.drawable.ic_briefcase, trailing = {
+    RowItem2(label = s.mine.weightTableRow, icon = R.drawable.ic_data, trailing = {
         Text("  ›", color = TextMuted)
     }, onClick = { updatePage(PageType.MineWeightTable) })
 }
