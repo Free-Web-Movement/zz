@@ -1,6 +1,7 @@
 package io.github.freewebmovement.zz.ui.content
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -144,6 +145,20 @@ private data class TickRing(
     val members: List<String>,
 )
 
+/**
+ * 当前纪元已经过去的 tick 总数（1 基，与 fwmc 的 `epoch_tick` 一致）。
+ *
+ * tick 列表按「墙钟已到达的 tick」展示，而不是只展示本机实际记录到的环：
+ * 边缘节点刚启动时本地 tick 记录很少，但纪元内更早的 tick 编号依然存在。
+ * 记录环与 tick 槽位按 [TickRing.tickIndex] 合并，缺失的槽位显示为未记录。
+ */
+private fun totalTicks(witness: WitnessData): Int {
+    val recordedMax = witness.tickRings.maxOfOrNull { it.tickIndex } ?: 0L
+    val total = maxOf(witness.epochTick, witness.tickCount, recordedMax)
+    val cap = if (witness.ticksPerEpoch > 0) witness.ticksPerEpoch else Long.MAX_VALUE
+    return total.coerceIn(0L, cap).toInt()
+}
+
 /** 网络见证链的一条记录（= 一个 tick 的环快照）。 */
 private data class ChainMember(
     val ip: String,
@@ -174,6 +189,67 @@ fun SubPageHeader(title: String, onBack: () -> Unit) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.common.back)
         }
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+    }
+}
+
+/** 把本机公开 profile（昵称 + 头像）推送到公网父节点。 */
+private suspend fun pushProfileToParent(parent: String, selfAddress: String) {
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val addr = java.net.URLEncoder.encode(selfAddress, "UTF-8")
+            val raw = JSONObject(FwmcApi.getProfile(selfAddress)).optJSONObject("profile") ?: return@runCatching
+            val avatarData = raw.optString("avatar_path")
+            raw.remove("avatar_path")
+            postHttp(
+                "http://$parent/api/profile?address=$addr",
+                raw.toString().toByteArray(),
+                "application/json",
+            )
+            if (avatarData.startsWith("data:image/")) {
+                val b64 = avatarData.substringAfter("base64,", "")
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                postHttp(
+                    "http://$parent/api/profile/avatar?address=$addr",
+                    bytes,
+                    "application/octet-stream",
+                )
+            }
+        }
+    }
+}
+
+private fun postHttp(url: String, body: ByteArray, contentType: String) {
+    var conn: HttpURLConnection? = null
+    try {
+        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4000
+            readTimeout = 6000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", contentType)
+        }
+        conn.outputStream.use { it.write(body) }
+        conn.responseCode
+    } catch (_: Exception) {
+        // 父节点暂不可达时下次再推
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+/** 从公网 seed 拉取 /api/data 的见证链数据（服务器同步视图）。 */
+private suspend fun fetchServerWitness(baseUrl: String): WitnessData? = withContext(Dispatchers.IO) {
+    var conn: HttpURLConnection? = null
+    try {
+        conn = (URL("http://$baseUrl/api/data").openConnection() as HttpURLConnection)
+        conn.connectTimeout = 4000
+        conn.readTimeout = 6000
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        parseWitness(JSONObject(body))
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn?.disconnect()
     }
 }
 
@@ -232,6 +308,8 @@ fun PeerContent() {
     val running = node.running
 
     var myAddress by remember { mutableStateOf("") }
+    var lastProfilePushKey by remember { mutableStateOf("") }
+    var lastProfilePushAt by remember { mutableStateOf(0L) }
     var witness by remember { mutableStateOf(WitnessData()) }
     var seeds by remember { mutableStateOf<List<SeedRow>>(emptyList()) }
     var seedBalances by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
@@ -241,6 +319,22 @@ fun PeerContent() {
     var showTickList by remember { mutableStateOf(false) }
     var showRingDetail by remember { mutableStateOf<String?>(null) }
     var showData by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf<String?>(null) }
+
+    // 系统返回键与页内返回箭头保持同一层级语义：
+    // 先退子页，再退纪元等二级页，最后才交给系统退出网络 tab。
+    BackHandler(
+        enabled = showData || showTickList || showChain ||
+            showRingDetail != null || section != null,
+    ) {
+        when {
+            showData -> showData = false
+            showTickList -> showTickList = false
+            showChain -> showChain = false
+            showRingDetail != null -> showRingDetail = null
+            section != null -> section = null
+        }
+    }
 
     LaunchedEffect(running) {
         while (running) {
@@ -289,8 +383,45 @@ fun PeerContent() {
                 val merged = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
                 seeds = merged
                 // 见证链从公网 seed 拉取全网逐 tick 链（本地节点视图不完整）。
-                val seedBase = merged.firstOrNull { it.protocol == "external" && it.active }?.address
+                // 优先用手机实际连接的公网 seed 作为同步源（即它的父节点），
+                // 这样显示的是该父服务器下的子见证链，而不是任意第一个 seed。
+                val connectedSeed = runCatching {
+                    val arr = JSONObject(FwmcApi.getConnections()).optJSONArray("peers")
+                        ?: return@runCatching null
+                    for (i in 0 until arr.length()) {
+                        val p = arr.getJSONObject(i)
+                        val hasLink = p.optBoolean("connected", false) ||
+                            p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                        val ip = p.optString("ip")
+                        if (hasLink && ip.isNotEmpty()) return@runCatching ip
+                    }
+                    null
+                }.getOrNull()
+                val seedBase = connectedSeed
+                    ?: merged.firstOrNull { it.protocol == "external" && it.active }?.address
                     ?: merged.firstOrNull { it.protocol == "external" }?.address
+                // 见证链以服务器同步结果为准：从公网 seed 拉取 /api/data，
+                // 避免每台手机各自用本地视图导致两台手机见证链不一致。
+                if (seedBase != null) {
+                    val serverWitness = fetchServerWitness(seedBase)
+                    if (serverWitness != null) {
+                        // 见证链（含内网子链）完全以服务器同步结果为准：
+                        // 手机自己不在本地额外添加，父服务器会把已连接的内网
+                        // 子节点以权重 0 列入链中，保证同一父节点下的手机一致。
+                        witness = serverWitness.copy(tickRings = witness.tickRings)
+                    }
+                }
+                // 把本机公开资料推送到实际连接的公网父节点，父节点据此保存
+                // 子节点的 ip:port、地址与 profile（昵称/头像），供见证链/详情展示。
+                if (seedBase != null && myAddress.isNotEmpty()) {
+                    val key = seedBase + "|" + myAddress
+                    val now = System.currentTimeMillis()
+                    if (key != lastProfilePushKey || now - lastProfilePushAt > 300_000L) {
+                        lastProfilePushKey = key
+                        lastProfilePushAt = now
+                        pushProfileToParent(seedBase, myAddress)
+                    }
+                }
                 val needChain = tickChain.isEmpty() || tickChain.last().tickIndex < witness.epochTick
                 if (seedBase != null && needChain) {
                     val pendingEpoch = witness.ringLockedEpoch.takeIf { it > 0 } ?: (witness.epoch + 1)
@@ -338,7 +469,6 @@ fun PeerContent() {
         return
     }
 
-    var section by remember { mutableStateOf<String?>(null) }
     when (section) {
         "epoch" -> {
             Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg).verticalScroll(rememberScrollState())) {
@@ -381,8 +511,6 @@ fun PeerContent() {
         }
 
         PeerMenuRow(title = s.peer.epoch, subtitle = s.peer.epochInfo.format(witness.epoch), onClick = { section = "epoch" })
-        PeerMenuRow(title = s.peer.witnessChain, subtitle = "", onClick = { showChain = true })
-        PeerMenuRow(title = s.peer.tickList, subtitle = s.peer.tickRecords.format(witness.tickRings.size), onClick = { showTickList = true })
         PeerMenuRow(title = s.peer.seedServer, subtitle = "${seeds.size}", onClick = { section = "seeds" })
         PeerMenuRow(title = s.peer.blockChain, subtitle = "", onClick = { section = "chain" })
         PeerMenuRow(title = s.ledger.transactions, subtitle = "", onClick = { showData = true })
@@ -394,25 +522,27 @@ private data class DataEntry(val index: Int, val label: String, val icon: Int)
 
 @Composable
 private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = CardBg,
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
-                    if (subtitle.isNotEmpty()) {
-                        Text(subtitle, fontSize = 11.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp), maxLines = 1)
-                    }
-                }
-                Text("›", color = TextMuted, fontSize = 18.sp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    subtitle,
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 1.dp),
+                    maxLines = 1,
+                )
             }
         }
+        Text("›", color = TextMuted, fontSize = 18.sp)
     }
 }
 
@@ -484,7 +614,6 @@ private fun NetworkDataScreen(onBack: () -> Unit) {
 @Composable
 fun ServerScreen(
     onBack: () -> Unit = {},
-    onOpenTrojan: () -> Unit = {},
 ) {
     val app = MainApplication.getApp()
     val s = LocalAppStrings.current
@@ -598,16 +727,9 @@ fun ServerScreen(
 
         }
 
-        // 提供的服务（节点未运行时也可进入并启停 Trojan）
+        // 提供的服务
         SectionCard(title = s.server.serviceProvided) {
             ServiceRow(s.peer.staticFileServer, app.settings.network.staticFileEnabled)
-            Divider()
-            ServiceEntryRow(
-                name = s.trojan.serviceName,
-                icon = io.github.freewebmovement.zz.R.drawable.ic_trojan_service,
-                enabled = io.github.freewebmovement.android.noui.TrojanService.running,
-                onClick = onOpenTrojan,
-            )
             Divider()
             ServiceRow("HTTP Proxy", false)
             Divider()
@@ -629,43 +751,6 @@ private fun ServiceRow(name: String, enabled: Boolean) {
             activeLabel = s.common.running,
             inactiveLabel = s.common.disabled,
         )
-    }
-}
-
-/** 可点击的服务入口：图标 + 名称 + 运行状态 + 进入服务页。 */
-@Composable
-private fun ServiceEntryRow(
-    name: String,
-    icon: Int,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val s = LocalAppStrings.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-    ) {
-        Icon(
-            painter = painterResource(id = icon),
-            contentDescription = name,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = name,
-            fontSize = 13.sp,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f).padding(start = 10.dp),
-        )
-        StatusText(
-            active = enabled,
-            activeLabel = s.common.running,
-            inactiveLabel = s.common.disabled,
-        )
-        Text("  ›", color = TextMuted)
     }
 }
 
@@ -1628,6 +1713,8 @@ private fun TickRingListScreen(witness: WitnessData, onBack: () -> Unit) {
     val s = LocalAppStrings.current
     var selectedTick by remember { mutableStateOf<TickRing?>(null) }
 
+    BackHandler(enabled = selectedTick != null) { selectedTick = null }
+
     if (selectedTick != null) {
         TickMemberScreen(tick = selectedTick!!, onBack = { selectedTick = null })
         return
@@ -1639,26 +1726,40 @@ private fun TickRingListScreen(witness: WitnessData, onBack: () -> Unit) {
             .background(io.github.freewebmovement.zz.ui.theme.WxBg)
             .verticalScroll(rememberScrollState()),
     ) {
-        val headerTitle = if (witness.tickRings.isEmpty()) s.peer.tickList else s.peer.tickRecords.format(witness.tickRings.size)
+        val total = totalTicks(witness)
+        val byIndex = witness.tickRings.associateBy { it.tickIndex }
+        val slots: List<Pair<Long, TickRing?>> =
+            if (total > 0) (1..total).map { it.toLong() to byIndex[it.toLong()] } else emptyList()
+        val headerTitle = if (total <= 0) s.peer.tickList else s.peer.tickRecords.format(total)
         SubPageHeader(title = headerTitle, onBack = onBack)
 
-        if (witness.tickRings.isEmpty()) {
+        if (slots.isEmpty()) {
             SectionCard { Text(s.peer.noTickRecords, fontSize = 13.sp, color = TextSecondary) }
         } else {
             SectionCard {
-                witness.tickRings.forEach { tr ->
+                slots.forEach { (index, ring) ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selectedTick = tr }
+                            .clickable(enabled = ring != null) { selectedTick = ring }
                             .padding(vertical = 6.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(s.peer.tickHeader.format(tr.tickIndex), fontSize = 13.sp, color = TextPrimary)
-                            Text(s.peer.membersCount.format(tr.members.size), fontSize = 10.sp, color = TextMuted)
+                            Text(
+                                s.peer.tickHeader.format(index),
+                                fontSize = 13.sp,
+                                color = if (ring != null) TextPrimary else TextMuted,
+                            )
+                            Text(
+                                if (ring != null) s.peer.membersCount.format(ring.members.size) else s.peer.tickNotRecorded,
+                                fontSize = 10.sp,
+                                color = TextMuted,
+                            )
                         }
-                        Text(s.peer.view + "  ›", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                        if (ring != null) {
+                            Text(s.peer.view + "  ›", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
@@ -1884,11 +1985,11 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
         p.ip.isNotEmpty() -> p.ip
         else -> "-"
     }
-    val netLabel = if (p.isPublicIp) s.server.publicNet else s.server.privateNet
     SelectionContainer {
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$netLabel  $ipLabel", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                // 公网/内网分组标题已标明网络类型，条目里不再重复显示“公网”。
+                Text(ipLabel, fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
                 Text(statusText, fontSize = 10.sp, color = statusColor)
             }
             Text("钱包地址: ${p.address}", fontSize = 10.sp, color = TextMuted)
@@ -2088,37 +2189,33 @@ private fun SeedsCard(seeds: List<SeedRow>, balances: Map<String, Long> = emptyM
 
 @Composable
 private fun SeedGroupItem(group: SeedGroup, balance: Long? = null, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
+    val s = LocalAppStrings.current
+    val ctx = LocalContext.current
     val active = group.seeds.any { it.active }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusText(active = active)
-            Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-                if (group.nodeId.isNotBlank()) {
-                    // 钱包地址为主标识（完整显示，可读即可，不再只有 IP）。
-                    MonoText(
-                        text = group.nodeId,
-                        fontSize = 11,
-                        color = if (dimmed) TextSecondary else TextPrimary,
-                        maxLines = 2,
-                    )
-                    if (balance != null) {
-                        Text(
-                            text = "${formatAmount(balance)} ZZ",
-                            fontSize = 11.sp,
-                            color = if (dimmed) TextSecondary else TextPrimary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "unknown",
-                        fontSize = 11.sp,
-                        color = TextMuted,
-                    )
-                }
-            }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 1. 钱包地址（一个节点一个钱包）
+        MonoText(
+            text = group.nodeId.ifBlank { "unknown" },
+            fontSize = 11,
+            color = if (dimmed) TextSecondary else TextPrimary,
+            maxLines = 2,
+            modifier = Modifier.clickable {
+                copyTextToClipboard(ctx, group.nodeId, s.common.copied)
+            },
+        )
+        // 2. 余额
+        if (balance != null) {
+            Text(
+                text = "${formatAmount(balance)} ZZ",
+                fontSize = 11.sp,
+                color = if (dimmed) TextSecondary else TextPrimary,
+                fontWeight = FontWeight.Medium,
+            )
         }
-        // 同一钱包地址下的 IP 组合展示。
+        // 3. 在线状态（节点级，仅显示一次）
+        StatusText(active = active)
+        // 4. IP 列表（每个 IP 单独测速，速度与 IP 同一行）
         group.seeds.forEach { seed ->
             SeedIpRow(seed = seed, dimmed = dimmed, onDelete = { onDelete(seed) })
         }
@@ -2128,37 +2225,72 @@ private fun SeedGroupItem(group: SeedGroup, balance: Long? = null, dimmed: Boole
 @Composable
 private fun SeedIpRow(seed: SeedRow, dimmed: Boolean = false, onDelete: () -> Unit) {
     val s = LocalAppStrings.current
+    val ctx = LocalContext.current
+    var latencyMs by remember(seed.address) { mutableStateOf<Long?>(null) }
+    var tested by remember(seed.address) { mutableStateOf(false) }
+    LaunchedEffect(seed.address) {
+        latencyMs = measureSeedLatency(seed.address)
+        tested = true
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
     ) {
-        StatusText(active = seed.active)
-        Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
-            MonoText(
-                text = seed.address,
-                fontSize = 12,
-                color = if (dimmed) TextSecondary else TextPrimary,
-                maxLines = 1,
-            )
-            Text(
-                text = when (seed.protocol) {
-                    "inner" -> s.server.privateNet
-                    "external" -> s.server.publicNet
-                    "ipv6" -> "IPv6"
-                    else -> seed.protocol
-                } + if (seed.lastSeen.isNotEmpty() && seed.lastSeen != "ring") s.peer.lastActive.format(seed.lastSeen) else "",
-                fontSize = 10.sp,
-                color = TextMuted,
-            )
-        }
+        MonoText(
+            text = seed.address,
+            fontSize = 12,
+            color = if (dimmed) TextSecondary else TextPrimary,
+            maxLines = 1,
+            modifier = Modifier.weight(1f).clickable {
+                copyTextToClipboard(ctx, seed.address, s.common.copied)
+            },
+        )
+        Text(
+            text = when {
+                !tested -> "…"
+                latencyMs != null -> "${latencyMs} ms"
+                else -> "—"
+            },
+            fontSize = 10.sp,
+            color = if (latencyMs != null) OnlineGreen else TextMuted,
+            modifier = Modifier.padding(start = 8.dp),
+        )
         Text(
             text = s.common.delete,
             fontSize = 12.sp,
             color = TextSecondary,
             modifier = Modifier
                 .clickable(onClick = onDelete)
-                .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 8.dp, end = 2.dp),
         )
+    }
+}
+
+/** 点击复制地址 / IP 等文本。 */
+private fun copyTextToClipboard(ctx: android.content.Context, text: String, toast: String) {
+    if (text.isBlank()) return
+    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as android.content.ClipboardManager
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
+    android.widget.Toast.makeText(ctx, toast, android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/** 测试种子服务器访问速度：HTTP GET /api/version 的往返耗时（毫秒）。 */
+private suspend fun measureSeedLatency(address: String): Long? = withContext(Dispatchers.IO) {
+    if (address.isBlank()) return@withContext null
+    var conn: java.net.HttpURLConnection? = null
+    try {
+        conn = java.net.URL("http://$address/api/version").openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 1500
+        conn.readTimeout = 2000
+        conn.requestMethod = "GET"
+        val start = System.nanoTime()
+        val code = conn.responseCode
+        if (code in 200..399) (System.nanoTime() - start) / 1_000_000 else null
+    } catch (_: Exception) {
+        null
+    } finally {
+        conn?.disconnect()
     }
 }
 

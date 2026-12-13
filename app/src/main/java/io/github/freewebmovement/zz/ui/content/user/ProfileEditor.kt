@@ -120,11 +120,19 @@ internal fun ProfileEditorContent(
         val userId = targetId ?: FwmcSession.current?.first ?: ""
         val editorCtx = androidx.compose.ui.platform.LocalContext.current
         var imageUri by remember { mutableStateOf<Uri?>(null) }
+        // 本地 profile 属于节点自身，与“帐号会话”无关：会话为空时用节点地址。
+        var nodeAddress by remember { mutableStateOf("") }
+        val profileKey = userId.ifEmpty { nodeAddress }
         androidx.compose.runtime.LaunchedEffect(Unit) {
+            if (nodeAddress.isEmpty()) {
+                nodeAddress = runCatching {
+                    JSONObject(rs.zz.coin.FwmcApi.getData()).optString("my_address")
+                }.getOrDefault("")
+            }
             // 从 FWMC 资料接口载入目标帐号资料；节点未就绪时重试，避免冷启动后空白
             repeat(30) {
                 val ok = runCatching {
-                    val p = JSONObject(rs.zz.coin.FwmcApi.getProfile(targetId ?: "")).optJSONObject("profile")
+                    val p = JSONObject(rs.zz.coin.FwmcApi.getProfile(profileKey)).optJSONObject("profile")
                     if (p != null) {
                         p.optString("nickname").ifEmpty { p.optString("name") }.takeIf { it.isNotEmpty() }?.let { nickname = it }
                         intro = p.optString("notes").ifEmpty { p.optString("bio") }
@@ -148,7 +156,7 @@ internal fun ProfileEditorContent(
                     // 头像唯一来源：用户目录 images/avatar.jpg；转成本地文件供界面渲染
                     val av = p.optString("avatar_path")
                     if (av.startsWith("data:image/")) {
-                        imageUri = AvatarLocalStore.fromDataUrl(editorCtx, userId, av)
+                        imageUri = AvatarLocalStore.fromDataUrl(editorCtx, profileKey, av)
                     }
                     true
                 }.getOrDefault(false)
@@ -164,20 +172,18 @@ internal fun ProfileEditorContent(
                     run {
                         // 我的/帐号编辑统一：上传到该身份的用户目录并刷新
                         val bytes = readJpegBytes(ctx, uri, maxDim = 512)
-                        android.util.Log.d("AvatarUpload", "editor bytes=${bytes?.size ?: -1} uid=$userId uri=$uri")
-                        if (userId.isEmpty()) {
-                            android.widget.Toast.makeText(ctx, s.profile.sessionNotReady, android.widget.Toast.LENGTH_SHORT).show()
-                        } else if (bytes == null) {
+                        android.util.Log.d("AvatarUpload", "editor bytes=${bytes?.size ?: -1} uid=$profileKey uri=$uri")
+                        if (bytes == null) {
                             android.widget.Toast.makeText(ctx, s.profile.imageLoadFailed, android.widget.Toast.LENGTH_SHORT).show()
                         }
-                        if (bytes != null && userId.isNotEmpty()) {
+                        if (bytes != null) {
                             saveScope.launch {
                                 runCatching {
-                                    JSONObject(rs.zz.coin.FwmcApi.setAvatarFor(userId, bytes)).optBoolean("success", false)
+                                    JSONObject(rs.zz.coin.FwmcApi.setAvatarFor(profileKey, bytes)).optBoolean("success", false)
                                 }.getOrDefault(false).let { ok ->
                                     if (ok) {
                                         // 先落安卓侧本地文件，再同步 fwmc 目录（已在上方完成）
-                                        imageUri = AvatarLocalStore.saveJpeg(ctx, userId, bytes)
+                                        imageUri = AvatarLocalStore.saveJpeg(ctx, profileKey, bytes)
                                         // 通知我的页身份卡立即重载头像
                                         mineRefreshSignal++
                                     } else {
@@ -206,7 +212,7 @@ internal fun ProfileEditorContent(
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            userId.ifEmpty { "-" },
+                            profileKey.ifEmpty { "-" },
                             fontSize = 15.sp,
                             color = io.github.freewebmovement.zz.ui.theme.TextPrimary,
                             maxLines = 1,
@@ -220,7 +226,7 @@ internal fun ProfileEditorContent(
                             contentDescription = s.common.copy,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 8.dp).size(18.dp).clickable {
-                                clip.setText(androidx.compose.ui.text.AnnotatedString(userId))
+                                clip.setText(androidx.compose.ui.text.AnnotatedString(profileKey))
                                 android.widget.Toast.makeText(ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT).show()
                             },
                         )
@@ -542,7 +548,7 @@ internal fun ProfileEditorContent(
                     // 同步到 FWMC 资料（唯一存储：该身份的用户目录）
                     saveScope.launch {
                         runCatching {
-                            org.json.JSONObject(rs.zz.coin.FwmcApi.getProfile(targetId ?: "")).optJSONObject("profile")?.let { existing ->
+                            org.json.JSONObject(rs.zz.coin.FwmcApi.getProfile(profileKey)).optJSONObject("profile")?.let { existing ->
                                 existing.put("nickname", nickname)
                                 existing.put("name", nickname)
                                 existing.put("notes", intro)
@@ -562,13 +568,14 @@ internal fun ProfileEditorContent(
                                 existing.put("county", county)
                                 existing.put("town", town)
                                 existing.put("village", village)
-                                // 不把 base64 数据 URI 回写存储（avatar_path 应为相对路径）
+                                // 不把 base64 数据 URI 回写存储；保留相对路径，
+                                // 否则保存资料会把刚上传的头像引用清掉。
                                 if (existing.optString("avatar_path").startsWith("data:")) {
-                                    existing.remove("avatar_path")
+                                    existing.put("avatar_path", "images/avatar.jpg")
                                 }
-                                rs.zz.coin.FwmcApi.saveProfileFor(userId, existing.toString())
+                                rs.zz.coin.FwmcApi.saveProfileFor(profileKey, existing.toString())
                             } ?: run {
-                                rs.zz.coin.FwmcApi.saveProfileFor(userId, org.json.JSONObject().apply {
+                                rs.zz.coin.FwmcApi.saveProfileFor(profileKey, org.json.JSONObject().apply {
                                     put("nickname", nickname)
                                     put("name", nickname)
                                     put("notes", intro)
@@ -591,9 +598,9 @@ internal fun ProfileEditorContent(
                                 }.toString())
                             }
                         }
-                        if (userId.isNotEmpty() && nickname.isNotBlank()) {
+                        if (profileKey.isNotEmpty() && nickname.isNotBlank()) {
                             // 钱包名 = 昵称：我的页与帐号管理列表一致显示
-                            runCatching { rs.zz.coin.FwmcApi.renameAccount(userId, nickname) }
+                            runCatching { rs.zz.coin.FwmcApi.renameAccount(profileKey, nickname) }
                         }
                         // 通知我的页立即同步昵称/签名等改动
                         mineRefreshSignal++

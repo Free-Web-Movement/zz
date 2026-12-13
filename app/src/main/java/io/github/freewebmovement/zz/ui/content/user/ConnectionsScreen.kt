@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,13 +61,6 @@ private data class PeerConn(
     val bidirectional: Boolean get() = connected
 }
 
-/** 一个已知（发现到的）节点，来源 `getNodes()`；address 可作为聊天对象 contact。 */
-private data class NodeRow(
-    val address: String,
-    val ip: String,
-    val isConnected: Boolean,
-)
-
 /** 按对端节点聚合后的一条连接记录。 */
 private data class ConnRow(
     val nodeId: String,
@@ -85,8 +79,8 @@ private const val PAGE_SIZE = 20
 @Composable
 fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit = { _, _ -> }) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<ConnRow>>(emptyList()) }
-    var nodes by remember { mutableStateOf<List<NodeRow>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(0) }
     var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var errMsg by remember { mutableStateOf("") }
@@ -101,15 +95,13 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                 if (obj.optBoolean("success", false)) {
                     errMsg = ""
                     val peers = parsePeers(obj.optJSONArray("peers"))
-                    rows = mergeByNode(peers)
+                    // 只展示实际存在连接（连出或连入）的节点；仅有发现记录、
+                    // 没有任何端口对的节点不显示。
+                    rows = mergeByNode(peers).filter {
+                        it.outboundRemote.isNotEmpty() || it.inboundRemote.isNotEmpty()
+                    }
                 } else {
                     errMsg = obj.optString("error", s.connections.loadFailed)
-                }
-            }
-            runCatching {
-                val no = JSONObject(FwmcApi.getNodes())
-                if (no.optBoolean("success", false)) {
-                    nodes = parseNodes(no.optJSONArray("nodes"))
                 }
             }
             delay(5000)
@@ -117,7 +109,15 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
     }
 
     val chatAll = { addr: String ->
-        if (addr.isNotEmpty()) onChat(addr, shortName(addr))
+        if (addr.isNotEmpty()) onChat(addr, "")
+    }
+    val copyText = { text: String ->
+        if (text.isNotEmpty()) {
+            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
+            android.widget.Toast.makeText(ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     val totalPages = maxOf(1, (rows.size + PAGE_SIZE - 1) / PAGE_SIZE)
@@ -142,8 +142,7 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
             Text(s.connections.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         }
 
-        val okCount = rows.count { it.bidirectional }
-        val failCount = rows.size - okCount
+        val okCount = rows.size
         SectionCard(title = s.connections.p2pConnections.format(rows.size)) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -171,7 +170,7 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 5.dp)
+                            .padding(vertical = 2.dp)
                             .clickable { toggleExpand(row.nodeId) },
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -208,18 +207,44 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                                 }
                             }
                         }
-                        Text(
-                            text = shortAddr(row.nodeId),
-                            fontSize = 9.sp,
-                            color = TextMuted,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
+                        val fullAddr = row.walletAddr.ifEmpty { row.nodeId }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as android.content.ClipboardManager
+                                    cm.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("address", fullAddr)
+                                    )
+                                    android.widget.Toast.makeText(
+                                        ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .padding(bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MonoText(
+                                text = fullAddr,
+                                fontSize = 9,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = s.common.copy,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
                         if (row.ip.isNotEmpty()) {
                             Text(
                                 text = row.ip,
                                 fontSize = 9.sp,
                                 color = TextSecondary,
-                                modifier = Modifier.padding(bottom = 2.dp),
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .clickable { copyText(row.ip) },
                             )
                         }
                         if (expanded && row.allIps.size > 1) {
@@ -234,7 +259,9 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                                     text = addr,
                                     fontSize = 9.sp,
                                     color = TextSecondary,
-                                    modifier = Modifier.padding(start = 8.dp, bottom = 1.dp),
+                                    modifier = Modifier
+                                        .padding(start = 8.dp, bottom = 1.dp)
+                                        .clickable { copyText(addr) },
                                 )
                             }
                         } else if (row.allIps.size > 1) {
@@ -254,8 +281,7 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(s.connections.okCount.format(okCount), fontSize = 12.sp, color = OnlineGreen)
-                    Text(s.connections.failCount.format(failCount), fontSize = 12.sp, color = TextMuted)
+                    Text(s.connections.connectedCount.format(okCount), fontSize = 12.sp, color = OnlineGreen)
                 }
             }
 
@@ -278,47 +304,6 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                         color = if (safePage < totalPages - 1) MaterialTheme.colorScheme.primary else TextMuted,
                         modifier = Modifier.clickable(enabled = safePage < totalPages - 1) { currentPage = safePage + 1 },
                     )
-                }
-            }
-        }
-        SectionCard(title = s.connections.nodes.format(nodes.size)) {
-            if (nodes.isEmpty()) {
-                Text(
-                    s.connections.nodesNone,
-                    fontSize = 13.sp,
-                    color = TextMuted,
-                    modifier = Modifier.padding(vertical = 16.dp),
-                )
-            } else {
-                nodes.forEach { n ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            MonoText(text = shortAddr(n.address), fontSize = 10, color = TextPrimary)
-                            Text(
-                                text = n.ip.ifEmpty { "—" },
-                                fontSize = 9.sp,
-                                color = TextMuted,
-                            )
-                        }
-                        StatusDot(active = n.isConnected)
-                        Text(
-                            text = if (n.isConnected) s.connections.connected else s.connections.disconnected,
-                            fontSize = 10.sp,
-                            color = if (n.isConnected) OnlineGreen else TextMuted,
-                            modifier = Modifier.padding(start = 4.dp, end = 4.dp),
-                        )
-                        IconButton(onClick = { chatAll(n.address) }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = s.connections.chat,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    Divider()
                 }
             }
         }
@@ -409,28 +394,3 @@ private fun shortAddr(addr: String, keep: Int = 14): String =
 /** 短地址作为聊天会话显示名。 */
 private fun shortName(addr: String): String = shortAddr(addr, 8)
 
-/** 解析 `getNodes()` 返回的其它节点列表；address 为 FWMC 节点地址，可作聊天对象。 */
-private fun parseNodes(arr: JSONArray?): List<NodeRow> {
-    arr ?: return emptyList()
-    val list = mutableListOf<NodeRow>()
-    for (i in 0 until arr.length()) {
-        val o = arr.getJSONObject(i)
-        val address = o.optString("address", "")
-        if (address.isEmpty()) continue
-        val ips = mutableListOf<String>()
-        o.optJSONArray("intranet_ips").let { a ->
-            if (a != null) for (j in 0 until a.length()) ips.add(a.getString(j))
-        }
-        o.optJSONArray("wan_ips").let { a ->
-            if (a != null) for (j in 0 until a.length()) ips.add(a.getString(j))
-        }
-        list.add(
-            NodeRow(
-                address = address,
-                ip = ips.joinToString(" "),
-                isConnected = o.optBoolean("is_connected", false),
-            ),
-        )
-    }
-    return list
-}

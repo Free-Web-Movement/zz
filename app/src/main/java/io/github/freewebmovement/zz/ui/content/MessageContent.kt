@@ -20,7 +20,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.freewebmovement.zz.ui.common.Avatar
+import io.github.freewebmovement.zz.ui.common.MonoText
 import io.github.freewebmovement.zz.ui.common.EmptyHint
 import io.github.freewebmovement.zz.ui.common.UnreadBadge
 import io.github.freewebmovement.zz.ui.common.rememberFwmcNodeSnapshot
@@ -96,6 +104,7 @@ private data class SessionItem(
     val preview: String,
     val timestamp: Long,
     val unread: Int,
+    val online: Boolean = false,
 )
 
 internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
@@ -104,9 +113,21 @@ internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
     obj.optJSONArray("contacts")?.let { arr ->
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
+            val nickname = o.optString("nickname")
+            val rawName = o.optString("name")
+            val fromRegistry = o.optBoolean("from_registry", false)
+            // 优先昵称；联系人名若是自动生成的“Witness:地址/钱包地址”或来自
+            // registry 的地址截断，则不当作显示名，交给 UI 用短地址兜底。
+            val displayName = when {
+                nickname.isNotEmpty() -> nickname
+                fromRegistry -> ""
+                rawName.startsWith("Witness:") -> ""
+                rawName.startsWith("FWMC:Zz:") -> ""
+                else -> rawName
+            }
             ContactRow(
                 address = o.optString("address"),
-                name = o.optString("nickname").ifEmpty { o.optString("name") },
+                name = displayName,
                 avatar = o.optString("avatar_path", "").ifEmpty { null },
                 unread = o.optInt("unread_count", 0),
             )
@@ -147,7 +168,7 @@ private fun parseMessages(raw: String): List<ChatMsg> = runCatching {
 }.getOrDefault(emptyList())
 
 /** 微信式单一会话列表：联系人与历史会话按最近时间合并排序。 */
-private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>): List<SessionItem> {
+private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>, noNickname: String, online: Set<String>): List<SessionItem> {
     val convByAddr = convs.associateBy { it.address }
     val items = mutableListOf<SessionItem>()
     val seen = mutableSetOf<String>()
@@ -157,11 +178,12 @@ private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>): Lis
         items.add(
             SessionItem(
                 address = c.address,
-                name = c.name.ifEmpty { c.address.take(12) },
+                name = c.name.ifEmpty { noNickname },
                 avatar = c.avatar,
                 preview = conv?.lastContent ?: "",
                 timestamp = conv?.lastTimestamp ?: 0,
                 unread = maxOf(c.unread, conv?.unread ?: 0),
+                online = online.contains(c.address),
             )
         )
     }
@@ -170,11 +192,12 @@ private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>): Lis
             items.add(
                 SessionItem(
                     address = c.address,
-                    name = c.address.take(12) + "..",
+                    name = noNickname,
                     avatar = null,
                     preview = c.lastContent,
                     timestamp = c.lastTimestamp,
                     unread = c.unread,
+                    online = online.contains(c.address),
                 )
             )
         }
@@ -232,7 +255,18 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
     suspend fun loadSessions() {
         val contacts = parseContacts(FwmcApi.getContacts())
         val convs = parseConversations(FwmcApi.getConversations())
-        sessions = mergeSessions(contacts, convs)
+        val online = runCatching {
+            val peers = JSONObject(FwmcApi.getConnections()).optJSONArray("peers")
+                ?: return@runCatching emptySet<String>()
+            (0 until peers.length()).mapNotNull { i ->
+                val p = peers.getJSONObject(i)
+                val addr = p.optString("wallet_addr").ifEmpty { p.optString("node_id") }
+                val connected = p.optBoolean("connected", false) ||
+                    p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                if (connected && addr.isNotEmpty()) addr else null
+            }.toSet()
+        }.getOrDefault(emptySet())
+        sessions = mergeSessions(contacts, convs, s.contacts.noNickname, online)
     }
 
     LaunchedEffect(running) {
@@ -268,9 +302,98 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
     }
 }
 
+/** 节点详情：昵称、钱包地址（可复制）、IP、在线状态。 */
+@Composable
+internal fun PeerDetailsDialog(address: String, name: String, avatar: String?, onDismiss: () -> Unit) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val ctx = LocalContext.current
+    var ip by remember(address) { mutableStateOf("") }
+    var online by remember(address) { mutableStateOf(false) }
+    LaunchedEffect(address) {
+        runCatching {
+            val obj = JSONObject(FwmcApi.getConnections())
+            val peers = obj.optJSONArray("peers")
+            if (peers != null) {
+                for (i in 0 until peers.length()) {
+                    val p = peers.getJSONObject(i)
+                    val a = p.optString("wallet_addr").ifEmpty { p.optString("node_id") }
+                    if (a == address) {
+                        ip = p.optString("ip")
+                        online = p.optBoolean("connected", false) ||
+                            p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                    }
+                }
+            }
+            if (ip.isEmpty()) {
+                val nodes = JSONObject(FwmcApi.getNodes()).optJSONArray("nodes")
+                if (nodes != null) {
+                    for (i in 0 until nodes.length()) {
+                        val o = nodes.getJSONObject(i)
+                        if (o.optString("address") == address) {
+                            ip = o.optString("ip")
+                            online = o.optBoolean("connected", false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.contacts.nodeDetails) },
+        text = {
+            Column {
+                DetailRow(s.message.name, name.ifEmpty { s.contacts.noNickname })
+                DetailRow(s.contacts.walletAddress, address, mono = true, onClick = {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("address", address))
+                    android.widget.Toast.makeText(ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT).show()
+                })
+                DetailRow(s.common.ipAddress, ip.ifEmpty { "—" })
+                DetailRow(
+                    s.contacts.online,
+                    if (online) s.contacts.online else s.contacts.offline,
+                    valueColor = if (online) Color(0xFF2E7D32) else TextMuted,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.common.close) } },
+    )
+}
+
+@Composable
+private fun DetailRow(
+    label: String,
+    value: String,
+    mono: Boolean = false,
+    valueColor: Color = TextPrimary,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp),
+    ) {
+        Text(label, fontSize = 12.sp, color = TextMuted, modifier = Modifier.widthIn(min = 72.dp))
+        if (mono) {
+            MonoText(text = value, fontSize = 11, color = valueColor, modifier = Modifier.weight(1f))
+        } else {
+            Text(value, fontSize = 13.sp, color = valueColor, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
 @Composable
 private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
     val str = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    var showDetails by remember(s.address) { mutableStateOf(false) }
+    var showMenu by remember(s.address) { mutableStateOf(false) }
+    if (showDetails) {
+        PeerDetailsDialog(s.address, s.name, s.avatar) { showDetails = false }
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -279,7 +402,7 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Avatar(name = s.name, dataUri = s.avatar, size = 48.dp)
+        Avatar(name = s.name, dataUri = s.avatar, size = 48.dp, status = s.online)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -299,6 +422,28 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
                 maxLines = 1,
                 modifier = Modifier.padding(top = 3.dp),
             )
+        }
+        Box {
+            IconButton(
+                onClick = { showMenu = true },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = str.contacts.details,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(str.contacts.details) },
+                    onClick = { showMenu = false; showDetails = true },
+                )
+            }
         }
         Box(modifier = Modifier.padding(start = 8.dp)) { UnreadBadge(s.unread) }
     }
@@ -373,7 +518,7 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
             )
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Text(
-                    text = name,
+                    text = name.ifEmpty { io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname },
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
                     color = TextPrimary,

@@ -9,9 +9,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -69,9 +76,9 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
     var contacts by remember { mutableStateOf<List<ContactRow>>(emptyList()) }
     var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var revealed by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ContactRow?>(null) }
+    var detailsTarget by remember { mutableStateOf<ContactRow?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
 
     androidx.compose.runtime.LaunchedEffect(running, refresh) {
@@ -127,44 +134,27 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(contacts, key = { it.address }) { c ->
                     val isOnline = onlineAddrs.contains(c.address)
-                    val isRevealed = revealed.contains(c.address)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(CardBg)
-                            .clickable { onOpenChat(c.address, c.name.ifEmpty { c.address.take(12) }) }
+                            .clickable { onOpenChat(c.address, c.name.ifEmpty { s.contacts.noNickname }) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
-                        Avatar(name = c.name.ifEmpty { c.address }, dataUri = c.avatar, size = 46.dp)
+                        Avatar(name = c.name.ifEmpty { c.address }, dataUri = c.avatar, size = 46.dp, status = isOnline)
                         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = c.name.ifEmpty { s.contacts.nodeTemplate.format(c.address.take(8)) },
+                                    text = c.name.ifEmpty { s.contacts.noNickname },
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = TextPrimary,
                                     maxLines = 1,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Text(
-                                    text = if (isOnline) "  ● ${s.contacts.online}" else "  ○ ${s.contacts.offline}",
-                                    fontSize = 11.sp,
-                                    color = if (isOnline) androidx.compose.ui.graphics.Color(0xFF2E7D32) else TextMuted,
-                                    maxLines = 1,
-                                )
+
                             }
-                            Text(
-                                text = if (isRevealed) "${s.contacts.walletAddress}: ${c.address}" else s.contacts.tapToShowAddress,
-                                fontSize = 12.sp,
-                                color = if (isRevealed) TextSecondary else TextMuted,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .clickable {
-                                        revealed = if (isRevealed) revealed - c.address else revealed + c.address
-                                    },
-                            )
                             val bal = balances[c.address]
                             if (!bal.isNullOrEmpty()) {
                                 Text(
@@ -177,14 +167,33 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                             }
                         }
                         UnreadBadge(c.unread)
-                        Text(
-                            text = s.common.delete,
-                            fontSize = 12.sp,
-                            color = TextSecondary,
-                            modifier = Modifier
-                                .clickable { deleteTarget = c }
-                                .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                        )
+                        var showMenu by remember(c.address) { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = s.contacts.details,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(s.contacts.details) },
+                                    onClick = { showMenu = false; detailsTarget = c },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.common.delete) },
+                                    onClick = { showMenu = false; deleteTarget = c },
+                                )
+                            }
+                        }
                     }
                 }
                 item { Box(modifier = Modifier.padding(bottom = 12.dp)) }
@@ -202,6 +211,15 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                     refresh++
                 }
             },
+        )
+    }
+
+    detailsTarget?.let { target ->
+        PeerDetailsDialog(
+            address = target.address,
+            name = target.name,
+            avatar = target.avatar,
+            onDismiss = { detailsTarget = null },
         )
     }
 
