@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,6 +79,7 @@ import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
+import io.github.freewebmovement.android.noui.ProfileSync
 
 private data class SeedRow(
     val address: String, // 后端返回的 ip:port（用于显示）
@@ -111,6 +113,8 @@ private data class WitnessParticipant(
     val isOnline: Boolean = false,
     val isCurrent: Boolean = false,
     val weight: String = "",
+    val name: String = "",
+    val avatar: String = "",
 )
 
 private data class WitnessData(
@@ -192,28 +196,19 @@ fun SubPageHeader(title: String, onBack: () -> Unit) {
     }
 }
 
-/** 把本机公开 profile（昵称 + 头像）推送到公网父节点。 */
+/** 把本机公开 profile（昵称 + Base64 头像 data URI）推送到公网父节点。 */
 private suspend fun pushProfileToParent(parent: String, selfAddress: String) {
     withContext(Dispatchers.IO) {
         runCatching {
             val addr = java.net.URLEncoder.encode(selfAddress, "UTF-8")
             val raw = JSONObject(FwmcApi.getProfile(selfAddress)).optJSONObject("profile") ?: return@runCatching
-            val avatarData = raw.optString("avatar_path")
-            raw.remove("avatar_path")
+            // 头像以 Base64 data URI 随 profile 一起传播，父节点原样保存并下发，
+            // 接收方解码 Base64 后显示。
             postHttp(
                 "http://$parent/api/profile?address=$addr",
                 raw.toString().toByteArray(),
                 "application/json",
             )
-            if (avatarData.startsWith("data:image/")) {
-                val b64 = avatarData.substringAfter("base64,", "")
-                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                postHttp(
-                    "http://$parent/api/profile/avatar?address=$addr",
-                    bytes,
-                    "application/octet-stream",
-                )
-            }
         }
     }
 }
@@ -236,6 +231,30 @@ private fun postHttp(url: String, body: ByteArray, contentType: String) {
         conn?.disconnect()
     }
 }
+
+/** 从公网父节点拉取指定地址的公开资料（昵称 + 头像 data URI）。 */
+private suspend fun fetchServerProfile(baseUrl: String, address: String): Pair<String, String>? =
+    withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            val encoded = java.net.URLEncoder.encode(address, "UTF-8")
+            conn = (URL("http://$baseUrl/api/profile?address=$encoded").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3000
+                readTimeout = 4000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val o = JSONObject(body).optJSONObject("profile")
+            if (o != null) {
+                val name = o.optString("nickname").ifEmpty { o.optString("name") }
+                val avatar = o.optString("avatar_path")
+                if (name.isNotEmpty() || avatar.isNotEmpty()) name to avatar else null
+            } else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
 /** 从公网 seed 拉取 /api/data 的见证链数据（服务器同步视图）。 */
 private suspend fun fetchServerWitness(baseUrl: String): WitnessData? = withContext(Dispatchers.IO) {
@@ -302,7 +321,7 @@ private suspend fun fetchTickChain(baseUrl: String, epoch: Long): List<TickChain
  * 本机服务器相关入口见「我的」页。
  */
 @Composable
-fun PeerContent() {
+fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     val s = LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
@@ -461,7 +480,12 @@ fun PeerContent() {
         return
     }
     if (showChain) {
-        WitnessChainScreen(witness, onBack = { showChain = false })
+        WitnessChainScreen(
+            w = witness,
+            myAddress = myAddress,
+            onBack = { showChain = false },
+            onChat = { addr, name -> onOpenChat(addr, name) },
+        )
         return
     }
     showRingDetail?.let { which ->
@@ -1857,13 +1881,42 @@ private fun RingDetailScreen(which: String, witness: WitnessData, onBack: () -> 
 
 /** 见证链：历史上出现过的所有见证者的当前信息（也是当前查询工具）。 */
 @Composable
-private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
+private fun WitnessChainScreen(
+    w: WitnessData,
+    myAddress: String,
+    onBack: () -> Unit,
+    onChat: (String, String) -> Unit,
+) {
     val s = LocalAppStrings.current
     var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var historyAddrs by remember { mutableStateOf<List<String>>(emptyList()) }
     var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var connPeers by remember { mutableStateOf<Map<String, WitnessParticipant>>(emptyMap()) }
+    var parentBase by remember { mutableStateOf<String?>(null) }
+    var profiles by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
 
-    // 历史见证者（跨 epoch）+ 当前在线状态
+    LaunchedEffect(Unit) {
+        val base = withContext(Dispatchers.IO) {
+            runCatching {
+                val arr = org.json.JSONObject(rs.zz.coin.FwmcApi.getConnections()).optJSONArray("peers")
+                var found: String? = null
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.getJSONObject(i)
+                        val hasLink = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                        val ip = p.optString("ip")
+                        if (hasLink && ip.isNotEmpty()) { found = ip; break }
+                    }
+                }
+                found
+            }.getOrNull()
+        }
+        if (!base.isNullOrEmpty() && myAddress.isNotEmpty()) {
+            pushProfileToParent(base, myAddress)
+        }
+    }
+
+    // 历史见证者（跨 epoch）+ 当前在线状态 + 本地连接对端（保证两台手机都能显示）
     LaunchedEffect(Unit) {
         val addrs = withContext(Dispatchers.IO) {
             runCatching {
@@ -1882,50 +1935,96 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
             }.getOrDefault(emptyList())
         }
         historyAddrs = addrs
-        onlineAddrs = withContext(Dispatchers.IO) {
+        val conn = withContext(Dispatchers.IO) {
             runCatching {
                 val obj = org.json.JSONObject(rs.zz.coin.FwmcApi.getConnections())
-                val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
-                (0 until peers.length()).mapNotNull { i ->
-                    val p = peers.optJSONObject(i) ?: return@mapNotNull null
-                    val addr = p.optString("wallet_addr", "")
-                    val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                    if (connected && addr.isNotEmpty()) addr else null
-                }.toSet()
-            }.getOrDefault(emptySet())
+                val peers = obj.optJSONArray("peers") ?: return@runCatching Triple(emptySet<String>(), emptyMap<String, WitnessParticipant>(), null)
+                val online = linkedSetOf<String>()
+                val map = linkedMapOf<String, WitnessParticipant>()
+                var foundParent: String? = null
+                for (i in 0 until peers.length()) {
+                    val p = peers.optJSONObject(i) ?: continue
+                    val addr = p.optString("wallet_addr", "").ifEmpty { p.optString("node_id", "") }
+                    if (addr.isEmpty()) continue
+                    val hasConn = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                    if (hasConn) online.add(addr)
+                    val ipRaw = p.optString("ip", "")
+                    if (hasConn && ipRaw.isNotEmpty() && foundParent == null) foundParent = ipRaw
+                    val ip = ipRaw.substringBefore(":")
+                    val port = ipRaw.substringAfter(":", "").toIntOrNull() ?: 0
+                    map[addr] = WitnessParticipant(
+                        address = addr,
+                        ip = ip,
+                        port = port,
+                        isPublicIp = isPublicHost(ip),
+                        isOnline = hasConn,
+                    )
+                }
+                Triple(online.toSet(), map.toMap(), foundParent)
+            }.getOrDefault(Triple(emptySet(), emptyMap<String, WitnessParticipant>(), null))
         }
+        onlineAddrs = conn.first
+        connPeers = conn.second
+        parentBase = conn.third
     }
 
     val infoByAddr = w.participants.associateBy { it.address }
-    val allAddrs = (historyAddrs + w.participants.map { it.address }).distinct()
+    val allAddrs = (historyAddrs + w.participants.map { it.address } + connPeers.keys + onlineAddrs).distinct()
     val allParticipants = allAddrs.map { addr ->
-        val base = infoByAddr[addr] ?: WitnessParticipant(address = addr)
-        if (onlineAddrs.contains(addr)) base.copy(isOnline = true) else base
+        val base = infoByAddr[addr] ?: connPeers[addr] ?: WitnessParticipant(address = addr)
+        val prof = profiles[addr]
+        val withProfile = when {
+            prof != null -> base.copy(
+                name = prof.first.ifEmpty { base.name },
+                avatar = prof.second.ifEmpty { base.avatar },
+            )
+            else -> base
+        }
+        val fromConn = connPeers[addr]
+        val merged = if (fromConn != null) {
+            withProfile.copy(
+                ip = withProfile.ip.ifEmpty { fromConn.ip },
+                port = if (withProfile.port > 0) withProfile.port else fromConn.port,
+                isPublicIp = withProfile.isPublicIp || fromConn.isPublicIp,
+                isOnline = withProfile.isOnline || fromConn.isOnline,
+            )
+        } else withProfile
+        if (onlineAddrs.contains(addr)) merged.copy(isOnline = true) else merged
     }
 
-    // 按地址拉取币量（本地 API）——只取数值，不显示 JSON/地址
-    LaunchedEffect(allParticipants) {
-        if (allParticipants.isEmpty()) return@LaunchedEffect
-        val map = mutableMapOf<String, String>()
-        for (p in allParticipants) {
-            val bal = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = rs.zz.coin.FwmcApi.getBalance(p.address).trim()
-                    // 兼容 JSON 或纯数值；只取数值
-                    val v = if (raw.startsWith("{")) {
-                        val o = org.json.JSONObject(raw)
-                        o.optLong("balance", o.optLong("value", 0L))
-                    } else {
-                        raw.toLongOrNull() ?: 0L
-                    }
-                    val coins = v / 10_000_000_000L
-                    val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
-                    if (rem.isEmpty()) coins.toString() else "$coins.$rem"
-                }.getOrDefault("")
+    // 按地址拉取币量与公开资料（昵称 + Base64 头像），周期刷新保证更新。
+    val participantAddrs = allParticipants.map { it.address }
+    LaunchedEffect(participantAddrs, parentBase) {
+        if (participantAddrs.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val map = mutableMapOf<String, String>()
+            val pmap = mutableMapOf<String, Pair<String, String>>()
+            for (addr in participantAddrs) {
+                val pair = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = rs.zz.coin.FwmcApi.getBalance(addr).trim()
+                        val v = if (raw.startsWith("{")) {
+                            val o = org.json.JSONObject(raw)
+                            o.optLong("balance", o.optLong("value", 0L))
+                        } else {
+                            raw.toLongOrNull() ?: 0L
+                        }
+                        val coins = v / 10_000_000_000L
+                        val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
+                        val bal = if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+                        val prof = ProfileSync.resolve(addr, force = true)
+                        Triple(bal, prof?.first ?: "", prof?.second ?: "")
+                    }.getOrNull()
+                }
+                if (pair != null) {
+                    if (pair.first.isNotEmpty()) map[addr] = pair.first
+                    if (pair.second.isNotEmpty() || pair.third.isNotEmpty()) pmap[addr] = pair.second to pair.third
+                }
             }
-            if (bal.isNotEmpty()) map[p.address] = bal
+            balances = map
+            if (pmap.isNotEmpty()) profiles = profiles + pmap
+            delay(5000)
         }
-        balances = map
     }
 
     val publicOnes = allParticipants.filter { it.isPublicIp }
@@ -1949,7 +2048,7 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
                 } else {
                     publicOnes.forEachIndexed { idx, p ->
                         if (idx > 0) Divider()
-                        WitnessParticipantRow(p, balances[p.address], s)
+                        WitnessParticipantRow(p, balances[p.address], myAddress, s, onChat)
                     }
                 }
 
@@ -1965,7 +2064,7 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                         privateOnes.forEachIndexed { idx, p ->
                             if (idx > 0) Divider()
-                            WitnessParticipantRow(p, balances[p.address], s)
+                            WitnessParticipantRow(p, balances[p.address], myAddress, s, onChat)
                         }
                     }
                 }
@@ -1976,7 +2075,13 @@ private fun WitnessChainScreen(w: WitnessData, onBack: () -> Unit) {
 }
 
 @Composable
-private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io.github.freewebmovement.zz.ui.i18n.AppStrings) {
+private fun WitnessParticipantRow(
+    p: WitnessParticipant,
+    balance: String?,
+    myAddress: String,
+    s: io.github.freewebmovement.zz.ui.i18n.AppStrings,
+    onChat: (String, String) -> Unit,
+) {
     val online = p.isOnline || p.isCurrent
     val statusColor = if (online) Color(0xFF2E7D32) else TextMuted
     val statusText = if (online) s.common.online else s.common.unknown
@@ -1985,23 +2090,52 @@ private fun WitnessParticipantRow(p: WitnessParticipant, balance: String?, s: io
         p.ip.isNotEmpty() -> p.ip
         else -> "-"
     }
+    val displayName = p.name.ifEmpty { shortAddr(p.address) }
+    val isSelf = myAddress.isNotEmpty() && p.address == myAddress
     SelectionContainer {
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 公网/内网分组标题已标明网络类型，条目里不再重复显示“公网”。
-                Text(ipLabel, fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f))
-                Text(statusText, fontSize = 10.sp, color = statusColor)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            io.github.freewebmovement.zz.ui.common.Avatar(
+                name = displayName,
+                dataUri = p.avatar.ifEmpty { null },
+                size = 40.dp,
+                status = online,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (isSelf) "$displayName (${s.common.me})" else displayName,
+                        fontSize = 13.sp,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(statusText, fontSize = 10.sp, color = statusColor)
+                }
+                Text(ipLabel, fontSize = 10.sp, color = TextMuted)
+                Text("钱包地址: ${p.address}", fontSize = 10.sp, color = TextMuted)
+                val meta = listOfNotNull(
+                    if (p.weight.isNotEmpty()) "weight ${p.weight}" else null,
+                    if (p.isCurrent) "active" else null,
+                ).joinToString("  ")
+                if (meta.isNotEmpty()) {
+                    Text(text = meta, fontSize = 10.sp, color = TextMuted)
+                }
+                if (!balance.isNullOrEmpty()) {
+                    Text("$balance zz", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                }
             }
-            Text("钱包地址: ${p.address}", fontSize = 10.sp, color = TextMuted)
-            val meta = listOfNotNull(
-                if (p.weight.isNotEmpty()) "weight ${p.weight}" else null,
-                if (p.isCurrent) "active" else null,
-            ).joinToString("  ")
-            if (meta.isNotEmpty()) {
-                Text(text = meta, fontSize = 10.sp, color = TextMuted)
-            }
-            if (!balance.isNullOrEmpty()) {
-                Text("$balance zz", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+            if (!isSelf && p.address.isNotEmpty()) {
+                IconButton(onClick = { onChat(p.address, p.name) }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = s.connections.chat,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

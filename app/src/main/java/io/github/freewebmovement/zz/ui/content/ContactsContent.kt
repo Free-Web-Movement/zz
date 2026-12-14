@@ -49,6 +49,12 @@ import io.github.freewebmovement.zz.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
+import io.github.freewebmovement.android.noui.ProfileSync
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 /**
  * 联系人 tab: contact list with add/delete and direct chat entry.
@@ -83,32 +89,56 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
 
     androidx.compose.runtime.LaunchedEffect(running, refresh) {
         if (!running) return@LaunchedEffect
-        contacts = parseContacts(FwmcApi.getContacts())
-        onlineAddrs = runCatching {
-            val obj = JSONObject(FwmcApi.getConnections())
-            val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
-            (0 until peers.length()).mapNotNull { i ->
-                val p = peers.optJSONObject(i) ?: return@mapNotNull null
-                val addr = p.optString("wallet_addr", "")
-                val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                if (connected && addr.isNotEmpty()) addr else null
-            }.toSet()
-        }.getOrDefault(emptySet())
-        val map = mutableMapOf<String, String>()
-        for (c in contacts) {
-            val bal = runCatching {
-                val raw = FwmcApi.getBalance(c.address).trim()
-                val v = if (raw.startsWith("{")) {
-                    val o = JSONObject(raw)
-                    o.optLong("balance", o.optLong("value", 0L))
-                } else raw.toLongOrNull() ?: 0L
-                val coins = v / 10_000_000_000L
-                val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
-                if (rem.isEmpty()) coins.toString() else "$coins.$rem"
-            }.getOrDefault("")
-            if (bal.isNotEmpty()) map[c.address] = bal
+        while (true) {
+            val rawContacts = parseContacts(FwmcApi.getContacts())
+            // 先显示本地联系人列表，再异步补充服务器上的昵称/头像等资料。
+            contacts = rawContacts
+            onlineAddrs = runCatching {
+                val obj = JSONObject(FwmcApi.getConnections())
+                val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
+                (0 until peers.length()).mapNotNull { i ->
+                    val p = peers.optJSONObject(i) ?: return@mapNotNull null
+                    val addr = p.optString("wallet_addr", "")
+                    val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
+                    if (connected && addr.isNotEmpty()) addr else null
+                }.toSet()
+            }.getOrDefault(emptySet())
+            val map = mutableMapOf<String, String>()
+            for (c in contacts) {
+                val bal = runCatching {
+                    val raw = FwmcApi.getBalance(c.address).trim()
+                    val v = if (raw.startsWith("{")) {
+                        val o = JSONObject(raw)
+                        o.optLong("balance", o.optLong("value", 0L))
+                    } else raw.toLongOrNull() ?: 0L
+                    val coins = v / 10_000_000_000L
+                    val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
+                    if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+                }.getOrDefault("")
+                if (bal.isNotEmpty()) map[c.address] = bal
+            }
+            balances = map
+            if (rawContacts.isNotEmpty()) {
+                val profileMap = coroutineScope {
+                    rawContacts.map { c ->
+                        async(Dispatchers.IO) {
+                            val p = runCatching { ProfileSync.resolve(c.address) }.getOrNull()
+                            if (p != null) c.address to p else null
+                        }
+                    }.awaitAll().filterNotNull().toMap()
+                }
+                if (profileMap.isNotEmpty()) {
+                    contacts = rawContacts.map { c ->
+                        val p = profileMap[c.address]
+                        if (p != null) c.copy(
+                            name = p.first.ifEmpty { c.name },
+                            avatar = p.second.ifEmpty { c.avatar },
+                        ) else c
+                    }
+                }
+            }
+            delay(5000)
         }
-        balances = map
     }
 
     Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg)) {

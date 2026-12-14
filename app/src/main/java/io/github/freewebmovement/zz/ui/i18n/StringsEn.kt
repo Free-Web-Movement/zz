@@ -37,6 +37,7 @@ val StringsEn = AppStrings(
         ipAddress = "IP address",
         queryFailed = "Query failed",
         menu = "Menu",
+        me = "Me",
     ),
     login = LoginStrings(
         title = "Account · Wallet",

@@ -38,6 +38,7 @@ val StringsZh = AppStrings(
         ipAddress = "IP 地址",
         queryFailed = "查询失败",
         menu = "菜单",
+        me = "我",
     ),
     login = LoginStrings(
         title = "帐号 · 钱包",

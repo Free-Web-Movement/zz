@@ -93,6 +93,7 @@ class FwmcService : Service() {
                 5000L
             }
             while (isActive) {
+                runCatching { ProfileSync.pushSelfProfile() }
                 runCatching {
                     val obj = JSONObject(FwmcApi.getData())
                     if (obj.optBoolean("success", false)) {

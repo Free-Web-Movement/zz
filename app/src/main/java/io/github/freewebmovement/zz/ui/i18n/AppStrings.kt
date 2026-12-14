@@ -117,6 +117,7 @@ data class CommonStrings(
     val ipAddress: String,
     val queryFailed: String,
     val menu: String,
+    val me: String,
 )
 
 /** 登录页 */

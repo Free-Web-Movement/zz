@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import io.github.freewebmovement.zz.ui.common.ChatHeaderState
 import io.github.freewebmovement.zz.ui.common.ContentType
 import io.github.freewebmovement.zz.ui.common.PageType
 import io.github.freewebmovement.zz.ui.common.TabType
@@ -46,21 +47,23 @@ fun TabView() {
                 page = vPage
             }
         )
-        BottomBar(
-            selectedTab = selectedTab,
-            onClickTab = {
-                selectedTab = it
-                chatRequest = null
-                stacked = ContentType.NonStacked
-                page = when (selectedTab) {
-                    TabType.Mine -> PageType.MineMain
-                    TabType.Sessions -> PageType.SessionMain
-                    TabType.Contacts -> PageType.ContactMain
-                    TabType.Peers -> PageType.PeerMain
-                    TabType.Service -> PageType.ServiceMain
-                }
-            },
-        )
+        if (ChatHeaderState.title == null) {
+            BottomBar(
+                selectedTab = selectedTab,
+                onClickTab = {
+                    selectedTab = it
+                    chatRequest = null
+                    stacked = ContentType.NonStacked
+                    page = when (selectedTab) {
+                        TabType.Mine -> PageType.MineMain
+                        TabType.Sessions -> PageType.SessionMain
+                        TabType.Contacts -> PageType.ContactMain
+                        TabType.Peers -> PageType.PeerMain
+                        TabType.Service -> PageType.ServiceMain
+                    }
+                },
+            )
+        }
     }
 }
 

@@ -184,7 +184,12 @@ fun UnreadBadge(count: Int) {
 fun Avatar(name: String, dataUri: String?, size: Dp, status: Boolean? = null) {
     val bitmap = remember(dataUri) {
         runCatching {
-            val b64 = dataUri?.takeIf { it.startsWith("data:image") }?.substringAfter("base64,", "")
+            val b64 = when {
+                dataUri == null -> null
+                dataUri.startsWith("data:image") -> dataUri.substringAfter("base64,", "")
+                dataUri.length > 64 && dataUri.matches(Regex("^[A-Za-z0-9+/=\\s]+$")) -> dataUri
+                else -> null
+            }
             if (b64.isNullOrEmpty()) null
             else {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)

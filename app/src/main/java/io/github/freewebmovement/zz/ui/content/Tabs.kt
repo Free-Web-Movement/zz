@@ -22,7 +22,7 @@ fun Tabs(
         when (selectedTab) {
             TabType.Sessions -> MessageContent(initialChat = pendingChat)
             TabType.Contacts -> ContactsContent()
-            TabType.Peers -> PeerContent()
+            TabType.Peers -> PeerContent(onOpenChat = onOpenChat)
             TabType.Service -> ServiceContent()
             TabType.Mine -> MinContent(page, updater, onOpenChat)
         }

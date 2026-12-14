@@ -2,6 +2,11 @@ package io.github.freewebmovement.zz.ui.content
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,10 +71,16 @@ import io.github.freewebmovement.zz.ui.theme.TextSecondary
 import io.github.freewebmovement.zz.ui.theme.WxBg
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
+import io.github.freewebmovement.android.noui.ProfileSync
+import io.github.freewebmovement.zz.ui.common.ChatHeaderState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -168,12 +181,19 @@ private fun parseMessages(raw: String): List<ChatMsg> = runCatching {
 }.getOrDefault(emptyList())
 
 /** 微信式单一会话列表：联系人与历史会话按最近时间合并排序。 */
-private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>, noNickname: String, online: Set<String>): List<SessionItem> {
+private fun mergeSessions(
+    contacts: List<ContactRow>,
+    convs: List<ConvRow>,
+    noNickname: String,
+    online: Set<String>,
+    profiles: Map<String, Pair<String, String>> = emptyMap(),
+): List<SessionItem> {
     val convByAddr = convs.associateBy { it.address }
     val items = mutableListOf<SessionItem>()
     val seen = mutableSetOf<String>()
     contacts.forEach { c ->
-        val conv = convByAddr[c.address]
+        // 聊天列表只展示真正有过消息的会话；通讯录/见证链里的节点未聊过不进入聊天列表。
+        val conv = convByAddr[c.address] ?: return@forEach
         seen.add(c.address)
         items.add(
             SessionItem(
@@ -189,11 +209,12 @@ private fun mergeSessions(contacts: List<ContactRow>, convs: List<ConvRow>, noNi
     }
     convs.forEach { c ->
         if (!seen.contains(c.address)) {
+            val prof = profiles[c.address]
             items.add(
                 SessionItem(
                     address = c.address,
-                    name = noNickname,
-                    avatar = null,
+                    name = prof?.first?.ifEmpty { noNickname } ?: noNickname,
+                    avatar = prof?.second?.ifEmpty { null },
                     preview = c.lastContent,
                     timestamp = c.lastTimestamp,
                     unread = c.unread,
@@ -253,7 +274,7 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
     var sessions by remember { mutableStateOf<List<SessionItem>>(emptyList()) }
 
     suspend fun loadSessions() {
-        val contacts = parseContacts(FwmcApi.getContacts())
+        val rawContacts = parseContacts(FwmcApi.getContacts())
         val convs = parseConversations(FwmcApi.getConversations())
         val online = runCatching {
             val peers = JSONObject(FwmcApi.getConnections()).optJSONArray("peers")
@@ -266,7 +287,28 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
                 if (connected && addr.isNotEmpty()) addr else null
             }.toSet()
         }.getOrDefault(emptySet())
-        sessions = mergeSessions(contacts, convs, s.contacts.noNickname, online)
+        // 先立即显示本地数据，不被服务器资料拉取阻塞。
+        sessions = mergeSessions(rawContacts, convs, s.contacts.noNickname, online)
+        val allAddrs = (rawContacts.map { it.address } + convs.map { it.address }).distinct()
+        if (allAddrs.isEmpty()) return
+        val profileMap = coroutineScope {
+            allAddrs.map { addr ->
+                async(Dispatchers.IO) {
+                    val p = runCatching { ProfileSync.resolve(addr) }.getOrNull()
+                    if (p != null) addr to p else null
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        if (profileMap.isNotEmpty()) {
+            val contacts = rawContacts.map { c ->
+                val p = profileMap[c.address]
+                if (p != null) c.copy(
+                    name = p.first.ifEmpty { c.name },
+                    avatar = p.second.ifEmpty { c.avatar },
+                ) else c
+            }
+            sessions = mergeSessions(contacts, convs, s.contacts.noNickname, online, profileMap)
+        }
     }
 
     LaunchedEffect(running) {
@@ -404,17 +446,13 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
     ) {
         Avatar(name = s.name, dataUri = s.avatar, size = 48.dp, status = s.online)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = s.name,
-                    fontSize = 16.sp,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(text = formatListTime(s.timestamp, str.message.yesterday, str.message.listDateFormat), fontSize = 11.sp, color = TextMuted)
-            }
+            Text(
+                text = s.name,
+                fontSize = 16.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Text(
                 text = s.preview.ifEmpty { str.message.startChat },
                 fontSize = 13.sp,
@@ -423,29 +461,45 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
                 modifier = Modifier.padding(top = 3.dp),
             )
         }
-        Box {
-            IconButton(
-                onClick = { showMenu = true },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    Icons.Filled.MoreVert,
-                    contentDescription = str.contacts.details,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { showMenu = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(str.contacts.details) },
-                    onClick = { showMenu = false; showDetails = true },
-                )
+        // 时间与三点菜单固定在右侧同一列并右对齐，不随文案/未读数变化而移动。
+        Column(
+            modifier = Modifier.width(64.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(
+                text = formatListTime(s.timestamp, str.message.yesterday, str.message.listDateFormat),
+                fontSize = 11.sp,
+                color = TextMuted,
+                maxLines = 1,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.width(22.dp), contentAlignment = Alignment.CenterEnd) {
+                    UnreadBadge(s.unread)
+                }
+                Box {
+                    IconButton(
+                        onClick = { showMenu = true },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = str.contacts.details,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(str.contacts.details) },
+                            onClick = { showMenu = false; showDetails = true },
+                        )
+                    }
+                }
             }
         }
-        Box(modifier = Modifier.padding(start = 8.dp)) { UnreadBadge(s.unread) }
     }
 }
 
@@ -488,6 +542,31 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val errorColor = MaterialTheme.colorScheme.error
+    var peerProfile by remember(contact) { mutableStateOf<Pair<String, String>?>(null) }
+    val displayName = peerProfile?.first?.ifEmpty { name }?.ifEmpty {
+        io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname
+    } ?: name.ifEmpty { io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname }
+
+    val displayAvatar = peerProfile?.second?.ifEmpty { null }
+    DisposableEffect(contact, displayName, displayAvatar) {
+        ChatHeaderState.title = displayName
+        ChatHeaderState.avatar = displayAvatar
+        ChatHeaderState.onBack = onBack
+        onDispose {
+            if (ChatHeaderState.title == displayName) {
+                ChatHeaderState.title = null
+                ChatHeaderState.avatar = null
+                ChatHeaderState.onBack = null
+            }
+        }
+    }
+
+    LaunchedEffect(contact) {
+        while (true) {
+            runCatching { ProfileSync.resolve(contact, force = true) }.getOrNull()?.let { peerProfile = it }
+            delay(3000)
+        }
+    }
 
     LaunchedEffect(contact, refresh) {
         msgs = parseMessages(FwmcApi.getChatMessages(contact))
@@ -499,34 +578,7 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(WxBg).imePadding()) {
-        // 微信式头部：白色、返回在左、标题居中
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CardBg)
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "〈",
-                fontSize = 22.sp,
-                color = TextPrimary,
-                modifier = Modifier
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    text = name.ifEmpty { io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname },
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                )
-            }
-            Spacer(modifier = Modifier.size(width = 54.dp, height = 1.dp))
-        }
+    Column(modifier = Modifier.fillMaxSize().background(WxBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
         // messages
         val entries = remember(msgs) { decorate(msgs) }
         LazyColumn(
