@@ -119,10 +119,10 @@ internal fun ProfileEditorContent(
         var pickerTarget by remember { mutableStateOf<String?>(null) }
         val userId = targetId ?: FwmcSession.current?.first ?: ""
         val editorCtx = androidx.compose.ui.platform.LocalContext.current
-        var imageUri by remember { mutableStateOf<Uri?>(null) }
         // 本地 profile 属于节点自身，与“帐号会话”无关：会话为空时用节点地址。
         var nodeAddress by remember { mutableStateOf("") }
         val profileKey = userId.ifEmpty { nodeAddress }
+        var imageUri by remember(profileKey) { mutableStateOf<Uri?>(AvatarLocalStore.existingUri(editorCtx, profileKey)) }
         androidx.compose.runtime.LaunchedEffect(Unit) {
             if (nodeAddress.isEmpty()) {
                 nodeAddress = runCatching {
@@ -153,11 +153,17 @@ internal fun ProfileEditorContent(
                         town = p.optString("town")
                         village = p.optString("village")
                     }
-                    // 头像唯一来源：用户目录 images/avatar.jpg；转成本地文件供界面渲染
-                    val av = p.optString("avatar_path")
-                    if (av.startsWith("data:image/")) {
-                        imageUri = AvatarLocalStore.fromDataUrl(editorCtx, profileKey, av)
+                    // 头像唯一来源：用户目录 images/avatar.jpg；优先本地缓存，避免重复解码。
+                    if (imageUri == null) {
+                        AvatarLocalStore.existingUri(editorCtx, profileKey)?.let { imageUri = it }
                     }
+                    val av = p?.optString("avatar_path").orEmpty()
+                    val nextUri = when {
+                        av.startsWith("data:image/") -> AvatarLocalStore.fromDataUrl(editorCtx, profileKey, av)
+                        av.isNotEmpty() -> AvatarLocalStore.existingUri(editorCtx, profileKey)
+                        else -> null
+                    }
+                    if (nextUri != null && nextUri != imageUri) imageUri = nextUri
                     true
                 }.getOrDefault(false)
                 if (ok) return@LaunchedEffect
@@ -602,7 +608,8 @@ internal fun ProfileEditorContent(
                             // 钱包名 = 昵称：我的页与帐号管理列表一致显示
                             runCatching { rs.zz.coin.FwmcApi.renameAccount(profileKey, nickname) }
                         }
-                        // 通知我的页立即同步昵称/签名等改动
+                        // 通知我的页立即同步昵称/签名等改动，并刷新资料缓存（磁盘）
+                        runCatching { io.github.freewebmovement.android.noui.ProfileSync.refresh(profileKey) }
                         mineRefreshSignal++
                         updatePage(backTo)
                         onAfterSave()

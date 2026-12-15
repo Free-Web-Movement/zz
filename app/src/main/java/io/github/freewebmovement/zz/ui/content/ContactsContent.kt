@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 import io.github.freewebmovement.android.noui.ProfileSync
+import io.github.freewebmovement.android.noui.UserProfileData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -91,8 +92,17 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
         if (!running) return@LaunchedEffect
         while (true) {
             val rawContacts = parseContacts(FwmcApi.getContacts())
-            // 先显示本地联系人列表，再异步补充服务器上的昵称/头像等资料。
-            contacts = rawContacts
+            // 先显示本地联系人列表；用已有缓存/上一轮资料/本地profile补齐，避免先空后有的闪烁。
+            val prevByAddr = contacts.associateBy { it.address }
+            val localMerged = rawContacts.map { c ->
+                val prof = ProfileSync.cached(c.address) ?: prevByAddr[c.address]?.profile
+                if (prof != null) c.copy(
+                    name = prof.displayName.ifEmpty { c.name },
+                    avatar = prof.avatar.ifEmpty { c.avatar },
+                    profile = prof,
+                ) else c
+            }
+            if (contacts != localMerged) contacts = localMerged
             onlineAddrs = runCatching {
                 val obj = JSONObject(FwmcApi.getConnections())
                 val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
@@ -128,13 +138,15 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                     }.awaitAll().filterNotNull().toMap()
                 }
                 if (profileMap.isNotEmpty()) {
-                    contacts = rawContacts.map { c ->
-                        val p = profileMap[c.address]
+                    val updated = localMerged.map { c ->
+                        val p = profileMap[c.address] ?: c.profile
                         if (p != null) c.copy(
-                            name = p.first.ifEmpty { c.name },
-                            avatar = p.second.ifEmpty { c.avatar },
+                            name = p.displayName.ifEmpty { c.name },
+                            avatar = p.avatar.ifEmpty { c.avatar },
+                            profile = p,
                         ) else c
                     }
+                    if (updated != contacts) contacts = updated
                 }
             }
             delay(5000)
@@ -249,6 +261,7 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
             address = target.address,
             name = target.name,
             avatar = target.avatar,
+            profile = target.profile,
             onDismiss = { detailsTarget = null },
         )
     }

@@ -59,6 +59,7 @@ import io.github.freewebmovement.zz.ui.i18n.AppLang
 import io.github.freewebmovement.zz.ui.i18n.LocalAppStrings
 import io.github.freewebmovement.zz.ui.common.avatarColor
 import io.github.freewebmovement.zz.ui.common.formatAmount
+import io.github.freewebmovement.zz.ui.common.formatRawAmount
 import io.github.freewebmovement.zz.ui.theme.CardBg
 import io.github.freewebmovement.zz.ui.theme.OnlineGreen
 import io.github.freewebmovement.zz.ui.theme.TextMuted
@@ -71,7 +72,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
+import io.github.freewebmovement.android.noui.ProfileSync
 
+
+private object MineProfileCache {
+    var profileKey: String = ""
+    var nickname: String = ""
+    var intro: String = ""
+    var imageUri: Uri? = null
+    var refreshSignal: Int = -1
+}
 
 @Composable
 fun MineMain(updatePage: (value: PageType) -> Unit) {
@@ -87,9 +97,24 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
         with(settings) {
             val acctId = io.github.freewebmovement.zz.ui.content.FwmcSession.current?.first ?: ""
             val acctName = io.github.freewebmovement.zz.ui.content.FwmcSession.current?.second ?: ""
-            var nickname by remember(acctId) { mutableStateOf("") }
-            var intro by remember(acctId) { mutableStateOf("") }
-            var imageUri by remember(acctId) { mutableStateOf<Uri?>(null) }
+            val ctx2 = LocalContext.current
+            val initialKey = acctId.ifEmpty { MineProfileCache.profileKey }
+            val diskProfile = remember(initialKey) { initialKey.takeIf { it.isNotEmpty() }?.let { ProfileSync.cached(it) } }
+            val cachedAvatar = remember(initialKey) { AvatarLocalStore.existingUri(ctx2, initialKey) ?: MineProfileCache.imageUri.takeIf { MineProfileCache.profileKey == initialKey } }
+            var nickname by remember(initialKey) {
+                mutableStateOf(
+                    MineProfileCache.nickname.takeIf { MineProfileCache.profileKey == initialKey && it.isNotEmpty() }
+                        ?: diskProfile?.displayName?.takeIf { it.isNotEmpty() }
+                        ?: acctName
+                )
+            }
+            var intro by remember(initialKey) {
+                mutableStateOf(
+                    MineProfileCache.intro.takeIf { MineProfileCache.profileKey == initialKey }
+                        ?: diskProfile?.notes.orEmpty()
+                )
+            }
+            var imageUri by remember(initialKey) { mutableStateOf<Uri?>(cachedAvatar) }
             val activity = LocalContext.current as? androidx.activity.ComponentActivity
             val resumeScope = androidx.compose.runtime.rememberCoroutineScope()
             androidx.compose.runtime.DisposableEffect(activity, acctId) {
@@ -102,7 +127,6 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                 activity?.lifecycle?.addObserver(obs)
                 onDispose { activity?.lifecycle?.removeObserver(obs) }
             }
-            val ctx2 = LocalContext.current
             androidx.compose.runtime.LaunchedEffect(acctId, mineRefreshSignal) {
                 // 本地 profile 与帐号会话无关：会话为空时用节点地址。
                 val profileKey = acctId.ifEmpty {
@@ -110,19 +134,50 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                         JSONObject(rs.zz.coin.FwmcApi.getData()).optString("my_address")
                     }.getOrDefault("")
                 }
-                if (profileKey.isEmpty()) return@LaunchedEffect
+                if (profileKey.isEmpty()) {
+                    if (nickname.isEmpty()) nickname = acctName
+                    return@LaunchedEffect
+                }
+                // 地址确定后再尝试本地头像缓存（acctId 为空时首次渲染可能拿不到）。
+                if (imageUri == null) {
+                    AvatarLocalStore.existingUri(ctx2, profileKey)?.let { imageUri = it }
+                }
+                val dp = ProfileSync.cached(profileKey)
+                if (dp != null) {
+                    val dn = dp.displayName.ifEmpty { acctName }
+                    if (nickname != dn && dn.isNotEmpty()) nickname = dn
+                    if (intro != dp.notes) intro = dp.notes
+                }
+                // 未修改且已加载过同一地址：不重复刷新，避免切页闪动。
+                if (profileKey == MineProfileCache.profileKey && mineRefreshSignal == MineProfileCache.refreshSignal) {
+                    return@LaunchedEffect
+                }
                 runCatching {
                     val p = JSONObject(rs.zz.coin.FwmcApi.getProfile(profileKey))
                     val prof = p.optJSONObject("profile")
                     if (prof != null) {
                         val nm = prof.optString("nickname").ifEmpty { prof.optString("name") }
-                        if (nm.isNotEmpty()) nickname = nm
-                        intro = prof.optString("notes").ifEmpty { intro }
+                        val newNick = nm.ifEmpty { acctName }
+                        val newIntro = prof.optString("notes")
                         val av = prof.optString("avatar_path")
-                        if (av.startsWith("data:image/")) {
-                            imageUri = AvatarLocalStore.fromDataUrl(ctx2, profileKey, av)
+                        val nextUri = when {
+                            av.startsWith("data:image/") -> AvatarLocalStore.fromDataUrl(ctx2, profileKey, av)
+                            av.isNotEmpty() -> AvatarLocalStore.existingUri(ctx2, profileKey)
+                            else -> imageUri
                         }
+                        if (nickname != newNick) nickname = newNick
+                        if (intro != newIntro) intro = newIntro
+                        if (nextUri != null && nextUri != imageUri) imageUri = nextUri
+                        MineProfileCache.profileKey = profileKey
+                        MineProfileCache.nickname = newNick
+                        MineProfileCache.intro = newIntro
+                        MineProfileCache.imageUri = nextUri ?: imageUri
+                        MineProfileCache.refreshSignal = mineRefreshSignal
+                    } else if (nickname.isEmpty()) {
+                        nickname = acctName
                     }
+                }.onFailure {
+                    if (nickname.isEmpty()) nickname = acctName
                 }
             }
 
@@ -142,10 +197,8 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                 Text("  ›", color = TextMuted)
             }, onClick = { updatePage(PageType.MineAccounts) })
 
-            // 钱包管理
-            RowItem2(label = s.wallets.title, icon = R.drawable.ic_wallet, trailing = {
-                Text(s.mine.multiWallet + "  ›", fontSize = 13.sp, color = TextSecondary)
-            }, onClick = { updatePage(PageType.MineWallet) })
+            // 钱包（余额 + 转账/余额变化记录；管理入口在钱包页内）
+            WalletEntryCard(onClick = { updatePage(PageType.MineWallet) })
 
             // ── 二、本地节点信息 ──
             SectionTitle(s.mine.currentNodeWeight)
@@ -645,21 +698,25 @@ private fun RowItem2(
 @Composable
 private fun WalletEntryCard(onClick: () -> Unit) {
     val s = LocalAppStrings.current
-    var balance by remember { mutableLongStateOf(0L) }
+    var balance by remember { mutableStateOf(java.math.BigInteger.ZERO) }
     var walletCount by remember { mutableStateOf(0) }
     val node = io.github.freewebmovement.zz.ui.common.rememberFwmcNodeSnapshot()
 
     LaunchedEffect(node.running) {
-        while (node.running) {
-            runCatching {
-                val obj = JSONObject(FwmcApi.getData())
-                if (obj.optBoolean("success", false)) {
-                    balance = obj.optLong("my_balance", 0)
+        while (true) {
+            if (node.running) {
+                runCatching {
+                    val obj = JSONObject(FwmcApi.getData())
+                    if (obj.optBoolean("success", false)) {
+                        balance = obj.opt("my_balance")?.toString()?.toBigIntegerOrNull()
+                            ?: java.math.BigInteger.ZERO
+                    }
                 }
-            }
-            runCatching {
-                val w = JSONObject(FwmcApi.listWallets())
-                walletCount = w.optJSONArray("wallets")?.length() ?: 0
+                runCatching {
+                    val w = JSONObject(FwmcApi.listWallets())
+                    val count = w.optJSONArray("wallets")?.length() ?: 0
+                    if (count != walletCount) walletCount = count
+                }
             }
             delay(5000)
         }
@@ -688,14 +745,14 @@ private fun WalletEntryCard(onClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(text = s.mine.walletRow.format(walletCount), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(
-                    text = "${formatAmount(balance)} ZZ",
+                    text = "${formatRawAmount(balance)} ZZ",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            Text(text = s.mine.manageCreate + "  ›", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+            Text(text = "  ›", fontSize = 16.sp, color = Color.White.copy(alpha = 0.85f))
         }
     }
 }

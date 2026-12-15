@@ -38,7 +38,7 @@ fun MinContent(
             updatePage = { updater(it, ContentType.Stacked) },
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
         )
-        PageType.MineWallet -> WalletsScreen(
+        PageType.MineWallet -> WalletScreen(
             onBack = { updater(PageType.MineMain, ContentType.NonStacked) },
         )
         PageType.MineSettings -> io.github.freewebmovement.zz.ui.content.user.SettingsScreen(

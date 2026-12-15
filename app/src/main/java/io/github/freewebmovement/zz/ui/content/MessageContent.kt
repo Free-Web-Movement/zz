@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -80,6 +82,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 import io.github.freewebmovement.android.noui.ProfileSync
+import io.github.freewebmovement.android.noui.UserProfileData
 import io.github.freewebmovement.zz.ui.common.ChatHeaderState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -94,6 +97,7 @@ internal data class ContactRow(
     val name: String,
     val avatar: String?,
     val unread: Int,
+    val profile: UserProfileData? = null,
 )
 
 private data class ConvRow(
@@ -118,6 +122,7 @@ private data class SessionItem(
     val timestamp: Long,
     val unread: Int,
     val online: Boolean = false,
+    val profile: UserProfileData? = null,
 )
 
 internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
@@ -186,7 +191,7 @@ private fun mergeSessions(
     convs: List<ConvRow>,
     noNickname: String,
     online: Set<String>,
-    profiles: Map<String, Pair<String, String>> = emptyMap(),
+    profiles: Map<String, UserProfileData> = emptyMap(),
 ): List<SessionItem> {
     val convByAddr = convs.associateBy { it.address }
     val items = mutableListOf<SessionItem>()
@@ -204,6 +209,7 @@ private fun mergeSessions(
                 timestamp = conv?.lastTimestamp ?: 0,
                 unread = maxOf(c.unread, conv?.unread ?: 0),
                 online = online.contains(c.address),
+                profile = c.profile,
             )
         )
     }
@@ -213,12 +219,13 @@ private fun mergeSessions(
             items.add(
                 SessionItem(
                     address = c.address,
-                    name = prof?.first?.ifEmpty { noNickname } ?: noNickname,
-                    avatar = prof?.second?.ifEmpty { null },
+                    name = prof?.displayName?.ifEmpty { noNickname } ?: noNickname,
+                    avatar = prof?.avatar?.ifEmpty { null },
                     preview = c.lastContent,
                     timestamp = c.lastTimestamp,
                     unread = c.unread,
                     online = online.contains(c.address),
+                    profile = prof,
                 )
             )
         }
@@ -266,12 +273,16 @@ fun MessageContent(initialChat: Pair<String, String>? = null) {
 //  Session list
 // ============================================================
 
+private object SessionListCache {
+    var sessions: List<SessionItem> = emptyList()
+}
+
 @Composable
 private fun SessionList(onOpen: (String, String) -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
-    var sessions by remember { mutableStateOf<List<SessionItem>>(emptyList()) }
+    var sessions by remember { mutableStateOf(SessionListCache.sessions) }
 
     suspend fun loadSessions() {
         val rawContacts = parseContacts(FwmcApi.getContacts())
@@ -287,9 +298,26 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
                 if (connected && addr.isNotEmpty()) addr else null
             }.toSet()
         }.getOrDefault(emptySet())
-        // 先立即显示本地数据，不被服务器资料拉取阻塞。
-        sessions = mergeSessions(rawContacts, convs, s.contacts.noNickname, online)
         val allAddrs = (rawContacts.map { it.address } + convs.map { it.address }).distinct()
+        val prevByAddr = sessions.associateBy { it.address }
+        val cachedProfiles = allAddrs.mapNotNull { addr ->
+            val p = ProfileSync.cached(addr) ?: prevByAddr[addr]?.profile ?: runCatching { ProfileSync.local(addr) }.getOrNull()
+            if (p != null) addr to p else null
+        }.toMap()
+        val contactsWithCache = rawContacts.map { c ->
+            val p = cachedProfiles[c.address]
+            if (p != null) c.copy(
+                name = p.displayName.ifEmpty { c.name },
+                avatar = p.avatar.ifEmpty { c.avatar },
+                profile = p,
+            ) else c
+        }
+        // 先立即显示本地（含缓存资料）数据，不被服务器资料拉取阻塞。
+        val localSessions = mergeSessions(contactsWithCache, convs, s.contacts.noNickname, online, cachedProfiles)
+        if (localSessions != sessions) {
+            sessions = localSessions
+            SessionListCache.sessions = localSessions
+        }
         if (allAddrs.isEmpty()) return
         val profileMap = coroutineScope {
             allAddrs.map { addr ->
@@ -300,14 +328,19 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
             }.awaitAll().filterNotNull().toMap()
         }
         if (profileMap.isNotEmpty()) {
-            val contacts = rawContacts.map { c ->
-                val p = profileMap[c.address]
+            val contacts = contactsWithCache.map { c ->
+                val p = profileMap[c.address] ?: c.profile
                 if (p != null) c.copy(
-                    name = p.first.ifEmpty { c.name },
-                    avatar = p.second.ifEmpty { c.avatar },
+                    name = p.displayName.ifEmpty { c.name },
+                    avatar = p.avatar.ifEmpty { c.avatar },
+                    profile = p,
                 ) else c
             }
-            sessions = mergeSessions(contacts, convs, s.contacts.noNickname, online, profileMap)
+            val updatedSessions = mergeSessions(contacts, convs, s.contacts.noNickname, online, profileMap)
+            if (sessions != updatedSessions) {
+                sessions = updatedSessions
+                SessionListCache.sessions = updatedSessions
+            }
         }
     }
 
@@ -344,13 +377,30 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
     }
 }
 
-/** 节点详情：昵称、钱包地址（可复制）、IP、在线状态。 */
 @Composable
-internal fun PeerDetailsDialog(address: String, name: String, avatar: String?, onDismiss: () -> Unit) {
+private fun ProfileRow(label: String, value: String) {
+    if (value.isNotBlank()) DetailRow(label, value)
+}
+
+/** 节点详情：完整 profile 字段、钱包地址（可复制）、IP、在线状态。 */
+@Composable
+internal fun PeerDetailsDialog(
+    address: String,
+    name: String,
+    avatar: String?,
+    profile: UserProfileData? = null,
+    onDismiss: () -> Unit,
+) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val ctx = LocalContext.current
     var ip by remember(address) { mutableStateOf("") }
     var online by remember(address) { mutableStateOf(false) }
+    var liveProfile by remember(address) { mutableStateOf(profile ?: ProfileSync.cached(address)) }
+    LaunchedEffect(address) {
+        val cached = ProfileSync.cached(address) ?: ProfileSync.local(address)
+        if (cached != null && liveProfile != cached) liveProfile = cached
+        runCatching { ProfileSync.resolve(address) }.getOrNull()?.let { if (liveProfile != it) liveProfile = it }
+    }
     LaunchedEffect(address) {
         runCatching {
             val obj = JSONObject(FwmcApi.getConnections())
@@ -384,8 +434,34 @@ internal fun PeerDetailsDialog(address: String, name: String, avatar: String?, o
         onDismissRequest = onDismiss,
         title = { Text(s.contacts.nodeDetails) },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 DetailRow(s.message.name, name.ifEmpty { s.contacts.noNickname })
+                liveProfile?.let { p ->
+                    val genderText = when (p.gender) {
+                        "male" -> s.profile.male
+                        "female" -> s.profile.female
+                        "confidential" -> s.profile.confidential
+                        else -> p.gender
+                    }
+                    ProfileRow(s.profile.nickname, p.displayName)
+                    ProfileRow(s.profile.gender, genderText)
+                    ProfileRow(s.profile.age, if (p.age > 0) p.age.toString() else p.age.toString().takeIf { p.age > 0 } ?: "")
+                    ProfileRow(s.profile.height, if (p.heightCm > 0) p.heightCm.toString() else "")
+                    ProfileRow(s.profile.weight, if (p.weightKg > 0) p.weightKg.toString() else "")
+                    ProfileRow(s.profile.bloodType, p.bloodType)
+                    ProfileRow(s.profile.education, p.education)
+                    ProfileRow(s.profile.zodiac, p.zodiac)
+                    ProfileRow(s.profile.ethnicity, p.ethnicity)
+                    ProfileRow(s.profile.occupation, p.occupation)
+                    ProfileRow(s.profile.country, p.country)
+                    ProfileRow(s.profile.provinceState, p.province)
+                    ProfileRow(s.profile.city, p.city)
+                    ProfileRow(s.profile.districtCounty, p.county)
+                    ProfileRow(s.profile.townTownship, p.town)
+                    ProfileRow(s.profile.villageCommunity, p.village)
+                    ProfileRow(s.profile.detailAddress, p.homeAddress)
+                    ProfileRow(s.fwmcProfile.bio, p.notes)
+                }
                 DetailRow(s.contacts.walletAddress, address, mono = true, onClick = {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
@@ -434,7 +510,7 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
     var showDetails by remember(s.address) { mutableStateOf(false) }
     var showMenu by remember(s.address) { mutableStateOf(false) }
     if (showDetails) {
-        PeerDetailsDialog(s.address, s.name, s.avatar) { showDetails = false }
+        PeerDetailsDialog(address = s.address, name = s.name, avatar = s.avatar, profile = s.profile, onDismiss = { showDetails = false })
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -542,28 +618,47 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val errorColor = MaterialTheme.colorScheme.error
-    var peerProfile by remember(contact) { mutableStateOf<Pair<String, String>?>(null) }
-    val displayName = peerProfile?.first?.ifEmpty { name }?.ifEmpty {
+    var peerProfile by remember(contact) { mutableStateOf<UserProfileData?>(ProfileSync.cached(contact)) }
+    var showProfile by remember(contact) { mutableStateOf(false) }
+    val displayName = peerProfile?.displayName?.ifEmpty { name }?.ifEmpty {
         io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname
     } ?: name.ifEmpty { io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current.contacts.noNickname }
 
-    val displayAvatar = peerProfile?.second?.ifEmpty { null }
-    DisposableEffect(contact, displayName, displayAvatar) {
+    val displayAvatar = peerProfile?.avatar?.ifEmpty { null }
+    DisposableEffect(contact, displayName, displayAvatar, peerProfile) {
         ChatHeaderState.title = displayName
         ChatHeaderState.avatar = displayAvatar
+        ChatHeaderState.profile = peerProfile
+        ChatHeaderState.onInfoClick = { showProfile = true }
         ChatHeaderState.onBack = onBack
         onDispose {
             if (ChatHeaderState.title == displayName) {
                 ChatHeaderState.title = null
                 ChatHeaderState.avatar = null
+                ChatHeaderState.profile = null
+                ChatHeaderState.onInfoClick = null
                 ChatHeaderState.onBack = null
             }
         }
     }
+    if (showProfile) {
+        PeerDetailsDialog(
+            address = contact,
+            name = displayName,
+            avatar = displayAvatar,
+            profile = peerProfile,
+            onDismiss = { showProfile = false },
+        )
+    }
 
     LaunchedEffect(contact) {
+        // 先用内存/本地缓存立即渲染，再后台刷新；有变化才更新。
+        val local = ProfileSync.cached(contact) ?: ProfileSync.local(contact)
+        if (local != null && peerProfile != local) peerProfile = local
         while (true) {
-            runCatching { ProfileSync.resolve(contact, force = true) }.getOrNull()?.let { peerProfile = it }
+            runCatching { ProfileSync.resolve(contact) }.getOrNull()?.let { p ->
+                if (peerProfile != p) peerProfile = p
+            }
             delay(3000)
         }
     }

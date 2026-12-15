@@ -605,6 +605,9 @@ val StringsZh = AppStrings(
         mint = "铸造",
         burn = "销毁",
         amountCents = "金额（分）",
+        amountLabel = "金额（ZZ）",
+        accountTxs = "余额变化记录",
+        accountTxsHint = "仅显示当前帐号的余额变化（与全局交易列表区分）",
         errorTemplate = "错误：%s",
     ),
     peer = PeerStrings(

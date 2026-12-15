@@ -73,6 +73,9 @@ import io.github.freewebmovement.zz.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -80,6 +83,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 import io.github.freewebmovement.android.noui.ProfileSync
+import io.github.freewebmovement.android.noui.UserProfileData
 
 private data class SeedRow(
     val address: String, // 后端返回的 ip:port（用于显示）
@@ -115,6 +119,7 @@ private data class WitnessParticipant(
     val weight: String = "",
     val name: String = "",
     val avatar: String = "",
+    val profile: UserProfileData? = null,
 )
 
 private data class WitnessData(
@@ -135,6 +140,16 @@ private data class WitnessData(
     val tickRings: List<TickRing> = emptyList(),
     val participants: List<WitnessParticipant> = emptyList(),
 )
+
+/** 见证链页面缓存：先显示缓存，服务器/本地数据刷新后只更新变化项。 */
+private object WitnessChainCache {
+    var historyAddrs: List<String> = emptyList()
+    var onlineAddrs: Set<String> = emptySet()
+    var connPeers: Map<String, WitnessParticipant> = emptyMap()
+    var parentBase: String? = null
+    var balances: Map<String, String> = emptyMap()
+    var profiles: Map<String, UserProfileData> = emptyMap()
+}
 
 private data class TickRecord(
     val address: String,
@@ -1888,12 +1903,12 @@ private fun WitnessChainScreen(
     onChat: (String, String) -> Unit,
 ) {
     val s = LocalAppStrings.current
-    var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var historyAddrs by remember { mutableStateOf<List<String>>(emptyList()) }
-    var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var connPeers by remember { mutableStateOf<Map<String, WitnessParticipant>>(emptyMap()) }
-    var parentBase by remember { mutableStateOf<String?>(null) }
-    var profiles by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
+    var balances by remember { mutableStateOf(WitnessChainCache.balances) }
+    var historyAddrs by remember { mutableStateOf(WitnessChainCache.historyAddrs) }
+    var onlineAddrs by remember { mutableStateOf(WitnessChainCache.onlineAddrs) }
+    var connPeers by remember { mutableStateOf(WitnessChainCache.connPeers) }
+    var parentBase by remember { mutableStateOf(WitnessChainCache.parentBase) }
+    var profiles by remember { mutableStateOf(WitnessChainCache.profiles) }
 
     LaunchedEffect(Unit) {
         val base = withContext(Dispatchers.IO) {
@@ -1912,7 +1927,7 @@ private fun WitnessChainScreen(
             }.getOrNull()
         }
         if (!base.isNullOrEmpty() && myAddress.isNotEmpty()) {
-            pushProfileToParent(base, myAddress)
+            runCatching { ProfileSync.pushSelfProfile() }
         }
     }
 
@@ -1934,7 +1949,10 @@ private fun WitnessChainScreen(
                 } finally { conn.disconnect() }
             }.getOrDefault(emptyList())
         }
-        historyAddrs = addrs
+        if (addrs.isNotEmpty() && addrs != historyAddrs) {
+            historyAddrs = addrs
+            WitnessChainCache.historyAddrs = addrs
+        }
         val conn = withContext(Dispatchers.IO) {
             runCatching {
                 val obj = org.json.JSONObject(rs.zz.coin.FwmcApi.getConnections())
@@ -1963,20 +1981,31 @@ private fun WitnessChainScreen(
                 Triple(online.toSet(), map.toMap(), foundParent)
             }.getOrDefault(Triple(emptySet(), emptyMap<String, WitnessParticipant>(), null))
         }
-        onlineAddrs = conn.first
-        connPeers = conn.second
-        parentBase = conn.third
+        if (conn.first != onlineAddrs) {
+            onlineAddrs = conn.first
+            WitnessChainCache.onlineAddrs = conn.first
+        }
+        if (conn.second != connPeers) {
+            connPeers = conn.second
+            WitnessChainCache.connPeers = conn.second
+        }
+        if (conn.third != parentBase) {
+            parentBase = conn.third
+            WitnessChainCache.parentBase = conn.third
+        }
     }
 
     val infoByAddr = w.participants.associateBy { it.address }
-    val allAddrs = (historyAddrs + w.participants.map { it.address } + connPeers.keys + onlineAddrs).distinct()
+    // 见证链只显示服务器/本地见证数据中的参与者；连接列表只用于补充在线状态/地址，不得把普通节点当成见证参与者。
+    val allAddrs = (historyAddrs + w.participants.map { it.address }).distinct()
     val allParticipants = allAddrs.map { addr ->
-        val base = infoByAddr[addr] ?: connPeers[addr] ?: WitnessParticipant(address = addr)
+        val base = infoByAddr[addr] ?: WitnessParticipant(address = addr)
         val prof = profiles[addr]
         val withProfile = when {
             prof != null -> base.copy(
-                name = prof.first.ifEmpty { base.name },
-                avatar = prof.second.ifEmpty { base.avatar },
+                name = prof.displayName.ifEmpty { base.name },
+                avatar = prof.avatar.ifEmpty { base.avatar },
+                profile = prof,
             )
             else -> base
         }
@@ -1992,13 +2021,39 @@ private fun WitnessChainScreen(
         if (onlineAddrs.contains(addr)) merged.copy(isOnline = true) else merged
     }
 
-    // 按地址拉取币量与公开资料（昵称 + Base64 头像），周期刷新保证更新。
-    val participantAddrs = allParticipants.map { it.address }
+    // 按地址拉取币量与公开资料（昵称 + Base64 头像）：先显示缓存，刷新后只更新变化项。
+    val participantAddrs = (allParticipants.map { it.address } + listOfNotNull(myAddress.takeIf { it.isNotEmpty() })).distinct()
     LaunchedEffect(participantAddrs, parentBase) {
         if (participantAddrs.isEmpty()) return@LaunchedEffect
+        // 先从磁盘/本地缓存预填，避免昵称/头像先灰后亮（含自己/他人）。
+        val localProf = participantAddrs.mapNotNull { addr ->
+            val p = ProfileSync.cached(addr) ?: profiles[addr] ?: WitnessChainCache.profiles[addr]
+                ?: runCatching {
+                    val isSelf = addr == myAddress
+                    if (isSelf) {
+                        val raw = JSONObject(FwmcApi.getProfile(addr))
+                        val o = raw.optJSONObject("profile") ?: return@runCatching null
+                        val name = o.optString("nickname").ifEmpty { o.optString("name") }
+                        val avatar = o.optString("avatar_path")
+                        if (name.isNotEmpty() || avatar.startsWith("data:image")) {
+                            UserProfileData(name = o.optString("name"), nickname = o.optString("nickname"), avatar = avatar)
+                        } else null
+                    } else null
+                }.getOrNull()
+            if (p != null) addr to p else null
+        }.toMap()
+        if (localProf.isNotEmpty()) {
+            val next = WitnessChainCache.profiles + localProf
+            if (next != WitnessChainCache.profiles) {
+                WitnessChainCache.profiles = next
+                profiles = next
+            } else if (profiles != next) {
+                profiles = next
+            }
+        }
         while (true) {
-            val map = mutableMapOf<String, String>()
-            val pmap = mutableMapOf<String, Pair<String, String>>()
+            val balDelta = mutableMapOf<String, String>()
+            val profDelta = mutableMapOf<String, UserProfileData>()
             for (addr in participantAddrs) {
                 val pair = withContext(Dispatchers.IO) {
                     runCatching {
@@ -2012,17 +2067,33 @@ private fun WitnessChainScreen(
                         val coins = v / 10_000_000_000L
                         val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
                         val bal = if (rem.isEmpty()) coins.toString() else "$coins.$rem"
-                        val prof = ProfileSync.resolve(addr, force = true)
-                        Triple(bal, prof?.first ?: "", prof?.second ?: "")
+                        val prof = ProfileSync.resolve(addr)
+                        bal to prof
                     }.getOrNull()
+                } ?: continue
+                val bal = pair.first
+                if (bal.isNotEmpty() && balances[addr] != bal && WitnessChainCache.balances[addr] != bal) {
+                    balDelta[addr] = bal
+                } else if (bal.isNotEmpty() && !balances.containsKey(addr)) {
+                    balDelta[addr] = bal
                 }
-                if (pair != null) {
-                    if (pair.first.isNotEmpty()) map[addr] = pair.first
-                    if (pair.second.isNotEmpty() || pair.third.isNotEmpty()) pmap[addr] = pair.second to pair.third
+                val pf = pair.second
+                if (pf != null && profiles[addr] != pf && WitnessChainCache.profiles[addr] != pf) {
+                    profDelta[addr] = pf
+                } else if (pf != null && !profiles.containsKey(addr)) {
+                    profDelta[addr] = pf
                 }
             }
-            balances = map
-            if (pmap.isNotEmpty()) profiles = profiles + pmap
+            if (balDelta.isNotEmpty()) {
+                val next = WitnessChainCache.balances + balDelta
+                WitnessChainCache.balances = next
+                balances = next
+            }
+            if (profDelta.isNotEmpty()) {
+                val next = WitnessChainCache.profiles + profDelta
+                WitnessChainCache.profiles = next
+                profiles = next
+            }
             delay(5000)
         }
     }
@@ -2052,13 +2123,12 @@ private fun WitnessChainScreen(
                     }
                 }
 
-                // 内网见证链作为子见证链，直接挂在公网见证链下
                 if (privateOnes.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
                         Text("└", fontSize = 12.sp, color = TextMuted)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.server.privateNet + " · 子见证链 (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                        Text(s.server.privateNet + " (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Column(modifier = Modifier.padding(start = 16.dp)) {

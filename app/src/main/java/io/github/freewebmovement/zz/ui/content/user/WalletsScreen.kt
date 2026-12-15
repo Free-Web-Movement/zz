@@ -94,19 +94,29 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
     var refresh by remember { mutableIntStateOf(0) }
 
     suspend fun load() {
-        runCatching {
+        val next = runCatching {
             val o = JSONObject(FwmcApi.listWallets())
-            wallets = o.optJSONArray("wallets")?.map { it as JSONObject }?.map {
-                WalletRow(it.optString("name"), it.optString("address"), it.optBoolean("bound"))
-            } ?: emptyList()
-        }
-        val b = mutableMapOf<String, Long>()
-        wallets.forEach { w ->
+            val arr = o.optJSONArray("wallets")
+            buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val it = arr.optJSONObject(i) ?: continue
+                        add(WalletRow(it.optString("name"), it.optString("address"), it.optBoolean("bound")))
+                    }
+                }
+            }.distinctBy { it.address.ifEmpty { it.name } }
+        }.getOrDefault(wallets)
+        if (next != wallets) wallets = next
+        val b = balances.toMutableMap()
+        next.forEach { w ->
             runCatching {
-                b[w.address] = JSONObject(FwmcApi.getBalance(w.address)).optLong("balance", 0)
+                val addr = w.address
+                if (addr.isNotEmpty()) {
+                    b[addr] = JSONObject(FwmcApi.getBalance(addr)).optLong("balance", 0)
+                }
             }
         }
-        balances = b
+        if (b != balances) balances = b
     }
 
     LaunchedEffect(refresh) { load() }
@@ -133,7 +143,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
             EmptyHint(s.wallets.noneTitle)
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(wallets, key = { it.name }) { w ->
+                items(wallets, key = { w -> w.address.ifEmpty { "name:${w.name}" } }) { w ->
                     Card(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),

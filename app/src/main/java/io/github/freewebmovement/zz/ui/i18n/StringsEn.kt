@@ -604,6 +604,9 @@ val StringsEn = AppStrings(
         mint = "Mint",
         burn = "Burn",
         amountCents = "Amount (cents)",
+        amountLabel = "Amount (ZZ)",
+        accountTxs = "Balance changes",
+        accountTxsHint = "Only this account's balance changes (separate from the global transaction list)",
         errorTemplate = "Error: %s",
     ),
     peer = PeerStrings(

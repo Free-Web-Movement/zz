@@ -19,6 +19,7 @@ class MainApplication : Application() {
         instance = this
         app = MyApp.new(this)
         io.github.freewebmovement.android.noui.SeedList.ensure(this, File(app.fwmcRootDir()))
+        io.github.freewebmovement.android.noui.ProfileSync.init(File(app.fwmcRootDir()))
         rs.zz.coin.FwmcApi.initDataDir(app.fwmcRootDir())
         io.github.freewebmovement.android.noui.SystemStatusNotifier.showIdle(this)
         super.onCreate()

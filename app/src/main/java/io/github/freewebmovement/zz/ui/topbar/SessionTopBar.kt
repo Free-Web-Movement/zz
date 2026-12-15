@@ -1,5 +1,6 @@
 package io.github.freewebmovement.zz.ui.topbar
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -42,7 +43,12 @@ fun SessionTopBar(
         title = {
             val chatTitle = ChatHeaderState.title
             if (chatTitle != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(enabled = ChatHeaderState.onInfoClick != null) {
+                        ChatHeaderState.onInfoClick?.invoke()
+                    },
+                ) {
                     Avatar(name = chatTitle, dataUri = ChatHeaderState.avatar, size = 28.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(chatTitle)

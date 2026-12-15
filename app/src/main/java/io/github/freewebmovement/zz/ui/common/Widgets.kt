@@ -54,8 +54,23 @@ private val AVATAR_COLORS = listOf(
 fun avatarColor(seed: String): Color =
     AVATAR_COLORS[seed.hashCode().absoluteValue % AVATAR_COLORS.size]
 
-/** Balance in cents -> "12.34" */
-fun formatAmount(cents: Long): String = "${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
+private val COIN_SCALE_BI = java.math.BigInteger("10000000000")
+
+/** Raw ledger amount (10 decimal coin units) -> human-readable string. */
+fun formatRawAmount(raw: java.math.BigInteger): String {
+    val neg = raw.signum() < 0
+    val abs = raw.abs()
+    val whole = abs / COIN_SCALE_BI
+    val frac = (abs % COIN_SCALE_BI).toString().padStart(10, '0').trimEnd('0')
+    val text = if (frac.isEmpty()) whole.toString() else "$whole.$frac"
+    return if (neg) "-$text" else text
+}
+
+fun formatRawAmount(raw: String): String =
+    raw.trim().toBigIntegerOrNull()?.let { formatRawAmount(it) } ?: "0"
+
+/** Raw ledger amount as Long -> human-readable string (10 decimals). */
+fun formatAmount(raw: Long): String = formatRawAmount(java.math.BigInteger.valueOf(raw))
 
 /** Shorten a long address for list display. */
 fun shortAddr(addr: String, keep: Int = 14): String =
@@ -176,6 +191,13 @@ fun UnreadBadge(count: Int) {
     }
 }
 
+private object AvatarBitmapCache {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, android.graphics.Bitmap>()
+    fun key(dataUri: String): String = dataUri.length.toString() + ":" + dataUri.hashCode() + ":" + dataUri.take(32)
+    fun get(dataUri: String): android.graphics.Bitmap? = map[key(dataUri)]
+    fun put(dataUri: String, bmp: android.graphics.Bitmap) { map[key(dataUri)] = bmp }
+}
+
 /**
  * Circular avatar: decodes a `data:image/...;base64,...` URI when available,
  * otherwise renders the first character of [name] on a stable colored circle.
@@ -183,9 +205,9 @@ fun UnreadBadge(count: Int) {
 @Composable
 fun Avatar(name: String, dataUri: String?, size: Dp, status: Boolean? = null) {
     val bitmap = remember(dataUri) {
-        runCatching {
+        if (dataUri.isNullOrEmpty()) null
+        else AvatarBitmapCache.get(dataUri) ?: runCatching {
             val b64 = when {
-                dataUri == null -> null
                 dataUri.startsWith("data:image") -> dataUri.substringAfter("base64,", "")
                 dataUri.length > 64 && dataUri.matches(Regex("^[A-Za-z0-9+/=\\s]+$")) -> dataUri
                 else -> null
@@ -193,7 +215,7 @@ fun Avatar(name: String, dataUri: String?, size: Dp, status: Boolean? = null) {
             if (b64.isNullOrEmpty()) null
             else {
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { AvatarBitmapCache.put(dataUri, it) }
             }
         }.getOrNull()
     }

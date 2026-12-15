@@ -649,6 +649,9 @@ data class AppContentStrings(
     val mint: String,
     val burn: String,
     val amountCents: String,
+    val amountLabel: String,
+    val accountTxs: String,
+    val accountTxsHint: String,
     val errorTemplate: String,
 )
 
