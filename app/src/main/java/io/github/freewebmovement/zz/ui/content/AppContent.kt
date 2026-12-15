@@ -79,22 +79,21 @@ private data class TxRow(
 
 private fun parseTxs(raw: String, addr: String): List<TxRow> = runCatching {
     val obj = JSONObject(raw)
-    if (!obj.optBoolean("success", false)) return emptyList()
-    obj.optJSONArray("transactions")?.let { arr ->
-        (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            TxRow(
-                id = o.optLong("id", 0),
-                txType = o.optString("tx_type"),
-                from = o.optString("from_address"),
-                to = o.optString("to_address"),
-                amount = o.optString("amount"),
-                fee = o.optString("fee"),
-                timestamp = o.optLong("timestamp", 0) * 1000,
-                hash = o.optString("hash"),
-            )
-        }
-    } ?: emptyList()
+    if (obj.has("success") && !obj.optBoolean("success", true)) return emptyList()
+    val arr = obj.optJSONArray("transactions") ?: return emptyList()
+    (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        TxRow(
+            id = o.optLong("id", 0),
+            txType = o.optString("tx_type"),
+            from = o.optString("from_address"),
+            to = o.optString("to_address"),
+            amount = o.opt("amount")?.toString().orEmpty(),
+            fee = o.opt("fee")?.toString().orEmpty(),
+            timestamp = o.optLong("timestamp", 0) * 1000,
+            hash = o.optString("hash"),
+        )
+    }
 }.getOrDefault(emptyList()).filter { it.from == addr || it.to == addr }
     .sortedWith(compareByDescending<TxRow> { it.timestamp }.thenByDescending { it.id })
 
@@ -243,7 +242,7 @@ private fun BalanceHero(balance: BigInteger, address: String) {
 @Composable
 private fun WalletTabs(running: Boolean, myAddress: String, refreshKey: Int, onBalanceChanged: () -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(1) }
     SubTabs(
         tabs = listOf(s.appContent.transfer, s.appContent.accountTxs, s.appContent.addressExplorer),
         selected = tab,
@@ -335,6 +334,9 @@ private fun HistorySection(running: Boolean, myAddress: String, refreshKey: Int)
     var loaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(running, myAddress, refreshKey) {
+        // 先清空旧地址状态，避免地址切换时短暂显示错账。
+        txs = emptyList()
+        loaded = false
         while (true) {
             if (running && myAddress.isNotEmpty()) {
                 val parsed = parseTxs(FwmcApi.getAddressInfo(myAddress), myAddress)
@@ -443,7 +445,7 @@ private fun ExplorerSection(running: Boolean) {
                         val raw = FwmcApi.getAddressInfo(query.trim())
                         runCatching {
                             val obj = JSONObject(raw)
-                            if (obj.optBoolean("success", false)) {
+                            if (obj.has("balance") || obj.optBoolean("success", false)) {
                                 resultBalance = obj.opt("balance")?.toString()?.toBigIntegerOrNull()
                                     ?: BigInteger.ZERO
                                 txs = parseTxs(raw, query.trim())

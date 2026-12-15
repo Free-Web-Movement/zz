@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -84,6 +86,7 @@ import rs.zz.coin.FwmcApi
 import io.github.freewebmovement.android.noui.ProfileSync
 import io.github.freewebmovement.android.noui.UserProfileData
 import io.github.freewebmovement.zz.ui.common.ChatHeaderState
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -112,6 +115,9 @@ private data class ChatMsg(
     val isSent: Boolean,
     val status: String,
     val timestamp: Long,
+    val kind: String = "text",
+    val amountRaw: String = "",
+    val note: String = "",
 )
 
 private data class SessionItem(
@@ -169,17 +175,52 @@ private fun parseConversations(raw: String): List<ConvRow> = runCatching {
     } ?: emptyList()
 }.getOrDefault(emptyList())
 
+private const val ZZ_TX_PREFIX = "__ZZ_TX__:"
+private const val ZZ_RED_PREFIX = "__ZZ_RED__:"
+
+private fun parseSpecialContent(raw: String): Triple<String, String, String>? {
+    val (kind, body) = when {
+        raw.startsWith(ZZ_TX_PREFIX) -> "transfer" to raw.removePrefix(ZZ_TX_PREFIX)
+        raw.startsWith(ZZ_RED_PREFIX) -> "red_envelope" to raw.removePrefix(ZZ_RED_PREFIX)
+        else -> return null
+    }
+    return runCatching {
+        val o = JSONObject(body)
+        Triple(kind, o.opt("amount")?.toString().orEmpty(), o.optString("note", ""))
+    }.getOrNull()
+}
+
+private fun encodeSpecial(kind: String, amountRaw: String, note: String): String {
+    val prefix = if (kind == "red_envelope") ZZ_RED_PREFIX else ZZ_TX_PREFIX
+    val o = JSONObject().put("amount", amountRaw).put("note", note)
+    return prefix + o.toString()
+}
+
+private val COIN_SCALE_DEC = BigDecimal("10000000000")
+
+private fun parseCoinAmount(text: String): Long? {
+    val v = runCatching { BigDecimal(text.trim()) }.getOrNull() ?: return null
+    if (v <= BigDecimal.ZERO) return null
+    val raw = runCatching { v.multiply(COIN_SCALE_DEC).stripTrailingZeros().longValueExact() }.getOrNull() ?: return null
+    return if (raw > 0) raw else null
+}
+
 private fun parseMessages(raw: String): List<ChatMsg> = runCatching {
     val obj = JSONObject(raw)
     if (!obj.optBoolean("success", false)) return emptyList()
     obj.optJSONArray("messages")?.let { arr ->
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
+            val rawContent = o.optString("content")
+            val parsed = parseSpecialContent(rawContent)
             ChatMsg(
-                content = o.optString("content"),
+                content = parsed?.third ?: rawContent,
                 isSent = o.optBoolean("is_sent", false),
                 status = o.optString("status"),
                 timestamp = o.optLong("timestamp", 0) * 1000,
+                kind = parsed?.first ?: "text",
+                amountRaw = parsed?.second ?: "",
+                note = parsed?.third ?: "",
             )
         }
     } ?: emptyList()
@@ -529,8 +570,14 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
                 maxLines = 1,
                 modifier = Modifier.fillMaxWidth(),
             )
+            val previewParsed = parseSpecialContent(s.preview)
+            val previewText = when (previewParsed?.first) {
+                "transfer" -> "[${str.message.transfer}] ${io.github.freewebmovement.zz.ui.common.formatRawAmount(previewParsed.second)} ZZ"
+                "red_envelope" -> "[${str.message.redEnvelope}]"
+                else -> s.preview
+            }
             Text(
-                text = s.preview.ifEmpty { str.message.startChat },
+                text = previewText.ifEmpty { str.message.startChat },
                 fontSize = 13.sp,
                 color = TextSecondary,
                 maxLines = 1,
@@ -615,6 +662,12 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
     var msgs by remember { mutableStateOf<List<ChatMsg>>(emptyList()) }
     var input by remember { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
+    var showActions by remember { mutableStateOf(false) }
+    var actionKind by remember { mutableStateOf<String?>(null) }
+    var amountText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var sendingGift by remember { mutableStateOf(false) }
+    var giftError by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val errorColor = MaterialTheme.colorScheme.error
@@ -673,6 +726,68 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
         }
     }
 
+    actionKind?.let { kind ->
+        AlertDialog(
+            onDismissRequest = { if (!sendingGift) actionKind = null },
+            title = { Text(if (kind == "red_envelope") s.message.redEnvelopeTitle else s.message.transferTitle) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text(s.message.amount) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text(s.message.noteOptional) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                    if (giftError.isNotEmpty()) {
+                        Text(
+                            text = giftError,
+                            color = errorColor,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !sendingGift && parseCoinAmount(amountText) != null,
+                    onClick = {
+                        val raw = parseCoinAmount(amountText) ?: return@TextButton
+                        sendingGift = true
+                        giftError = ""
+                        scope.launch {
+                            val res = FwmcApi.transfer(contact, raw)
+                            val obj = runCatching { JSONObject(res) }.getOrNull()
+                            val ok = obj?.optBoolean("success", false) == true
+                            if (ok) {
+                                runCatching { FwmcApi.sendChat(contact, encodeSpecial(kind, raw.toString(), noteText.trim())) }
+                                sendingGift = false
+                                actionKind = null
+                                amountText = ""
+                                noteText = ""
+                                refresh++
+                            } else {
+                                sendingGift = false
+                                giftError = obj?.optString("error", "").orEmpty().ifEmpty { s.appContent.requestFailed }
+                            }
+                        }
+                    },
+                ) { Text(if (sendingGift) s.appContent.sending else s.common.confirm, color = MaterialTheme.colorScheme.primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { actionKind = null }) { Text(s.common.cancel) }
+            },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(WxBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
         // messages
         val entries = remember(msgs) { decorate(msgs) }
@@ -711,6 +826,44 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
                 }
             }
         }
+        if (showActions) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CardBg)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = s.message.transfer,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable {
+                            showActions = false
+                            amountText = ""
+                            noteText = ""
+                            giftError = ""
+                            actionKind = "transfer"
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                Text(
+                    text = s.message.redEnvelope,
+                    fontSize = 14.sp,
+                    color = Color(0xFFD9534F),
+                    modifier = Modifier
+                        .clickable {
+                            showActions = false
+                            amountText = ""
+                            noteText = ""
+                            giftError = ""
+                            actionKind = "red_envelope"
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
         // input bar
         Row(
             modifier = Modifier
@@ -719,6 +872,13 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
+            Text(
+                text = "+",
+                fontSize = 24.sp,
+                modifier = Modifier
+                    .clickable { showActions = !showActions }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+            )
             Text(
                 text = "😊",
                 fontSize = 24.sp,
@@ -767,6 +927,9 @@ private fun CenterTime(text: String) {
 
 @Composable
 private fun Bubble(msg: ChatMsg) {
+    val str = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val isTransfer = msg.kind == "transfer"
+    val isRed = msg.kind == "red_envelope"
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -779,17 +942,64 @@ private fun Bubble(msg: ChatMsg) {
                 bottomStart = if (msg.isSent) 12.dp else 4.dp,
                 bottomEnd = if (msg.isSent) 4.dp else 12.dp,
             ),
-            color = if (msg.isSent) AppTheme.preset.bubble else CardBg,
+            color = when {
+                isRed -> Color(0xFFD9534F)
+                isTransfer -> Color(0xFFF5A623)
+                msg.isSent -> AppTheme.preset.bubble
+                else -> CardBg
+            },
         ) {
-            Text(
-                text = msg.content,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
-                color = TextPrimary,
-                modifier = Modifier
-                    .widthIn(max = 272.dp)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-            )
+            if (isTransfer || isRed) {
+                val amount = runCatching {
+                    io.github.freewebmovement.zz.ui.common.formatRawAmount(msg.amountRaw)
+                }.getOrDefault("0")
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 272.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = if (isRed) str.message.redEnvelope else str.message.transfer,
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.9f),
+                    )
+                    Text(
+                        text = "$amount ZZ",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    if (msg.note.isNotBlank()) {
+                        Text(
+                            text = msg.note,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.9f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Text(
+                        text = if (msg.isSent) {
+                            if (isRed) str.message.redEnvelopeSent else str.message.transferSent
+                        } else {
+                            if (isRed) str.message.redEnvelopeReceived else str.message.transferReceived
+                        },
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            } else {
+                Text(
+                    text = msg.content,
+                    fontSize = 16.sp,
+                    lineHeight = 22.sp,
+                    color = TextPrimary,
+                    modifier = Modifier
+                        .widthIn(max = 272.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
         }
     }
 }
