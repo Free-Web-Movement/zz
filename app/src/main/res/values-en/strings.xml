@@ -43,4 +43,9 @@
     <string name="please_input_valid_ip">Please Input Valid IP</string>
     <string name="invalid_port">Invalid port</string>
     <string name="please_input_valid_port">Please Input Valid Port(Range：1025~65535)</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_downloading">Downloading new version…</string>
+    <string name="update_install_permission">Please allow this app to install updates</string>
+    <string name="update_install">Download complete, confirm installation</string>
+    <string name="update_failed">Update failed</string>
 </resources>

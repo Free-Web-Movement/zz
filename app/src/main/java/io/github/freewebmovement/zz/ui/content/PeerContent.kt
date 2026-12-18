@@ -60,7 +60,8 @@ import io.github.freewebmovement.zz.ui.common.InfoGrid
 import io.github.freewebmovement.zz.ui.common.MonoText
 import io.github.freewebmovement.zz.ui.common.SectionCard
 import io.github.freewebmovement.zz.ui.common.StatusText
-import io.github.freewebmovement.zz.ui.common.formatAmount
+import io.github.freewebmovement.zz.ui.common.formatRawAmount
+import io.github.freewebmovement.zz.ui.common.rawBalanceFromJson
 import io.github.freewebmovement.zz.ui.common.rememberFwmcNodeSnapshot
 import io.github.freewebmovement.zz.ui.common.shortAddr
 import io.github.freewebmovement.zz.ui.i18n.LocalAppStrings
@@ -346,7 +347,7 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     var lastProfilePushAt by remember { mutableStateOf(0L) }
     var witness by remember { mutableStateOf(WitnessData()) }
     var seeds by remember { mutableStateOf<List<SeedRow>>(emptyList()) }
-    var seedBalances by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var seedBalances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var tickChain by remember { mutableStateOf<List<TickChainEntry>>(emptyList()) }
     var showChain by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
@@ -465,17 +466,10 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
                 // 拉取每个钱包地址的余额（用于种子列表展示）。
                 val ids = merged.map { it.nodeId }.filter { it.isNotBlank() }.distinct()
                 if (ids.isNotEmpty()) {
-                    val map = mutableMapOf<String, Long>()
+                    val map = mutableMapOf<String, String>()
                     for (id in ids) {
                         runCatching {
-                            val r = JSONObject(FwmcApi.getBalance(id))
-                            val bal = when {
-                                r.has("balance") -> r.optLong("balance", 0L)
-                                r.has("my_balance") -> r.optLong("my_balance", 0L)
-                                r.has("value") -> r.optLong("value", 0L)
-                                else -> r.optLong("data", 0L)
-                            }
-                            map[id] = bal
+                            map[id] = formatRawAmount(rawBalanceFromJson(FwmcApi.getBalance(id)))
                         }
                     }
                     if (map.isNotEmpty()) seedBalances = map
@@ -529,6 +523,8 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
         "chain" -> {
             Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg).verticalScroll(rememberScrollState())) {
                 SubPageHeader(s.peer.blockChain, onBack = { section = null })
+                BlockchainBlocksSection()
+                Spacer(modifier = Modifier.height(12.dp))
                 GenesisCard()
                 ExplorerCard(myAddress)
                 Spacer(modifier = Modifier.height(12.dp))
@@ -587,7 +583,7 @@ private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 /** 种子服务器独立页面（后续数量多，支持分页）。 */
 @Composable
-private fun SeedsScreen(seeds: List<SeedRow>, balances: Map<String, Long>, onBack: () -> Unit) {
+private fun SeedsScreen(seeds: List<SeedRow>, balances: Map<String, String>, onBack: () -> Unit) {
     val s = LocalAppStrings.current
     val pageSize = 20
     var page by remember { mutableIntStateOf(0) }
@@ -1964,17 +1960,20 @@ private fun WitnessChainScreen(
                     val p = peers.optJSONObject(i) ?: continue
                     val addr = p.optString("wallet_addr", "").ifEmpty { p.optString("node_id", "") }
                     if (addr.isEmpty()) continue
-                    val hasConn = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                    if (hasConn) online.add(addr)
+                    val anyLink = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
                     val ipRaw = p.optString("ip", "")
-                    if (hasConn && ipRaw.isNotEmpty() && foundParent == null) foundParent = ipRaw
                     val ip = ipRaw.substringBefore(":")
+                    val external = isPublicHost(ip)
+                    // 内网节点单连接即在线；公网节点必须双向 connected。
+                    val hasConn = if (external) p.optBoolean("connected", false) else anyLink
+                    if (hasConn) online.add(addr)
+                    if (anyLink && ipRaw.isNotEmpty() && foundParent == null) foundParent = ipRaw
                     val port = ipRaw.substringAfter(":", "").toIntOrNull() ?: 0
                     map[addr] = WitnessParticipant(
                         address = addr,
                         ip = ip,
                         port = port,
-                        isPublicIp = isPublicHost(ip),
+                        isPublicIp = external,
                         isOnline = hasConn,
                     )
                 }
@@ -2058,15 +2057,7 @@ private fun WitnessChainScreen(
                 val pair = withContext(Dispatchers.IO) {
                     runCatching {
                         val raw = rs.zz.coin.FwmcApi.getBalance(addr).trim()
-                        val v = if (raw.startsWith("{")) {
-                            val o = org.json.JSONObject(raw)
-                            o.optLong("balance", o.optLong("value", 0L))
-                        } else {
-                            raw.toLongOrNull() ?: 0L
-                        }
-                        val coins = v / 10_000_000_000L
-                        val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
-                        val bal = if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+                        val bal = formatRawAmount(rawBalanceFromJson(raw))
                         val prof = ProfileSync.resolve(addr)
                         bal to prof
                     }.getOrNull()
@@ -2286,7 +2277,7 @@ private fun groupSeedsByNode(seeds: List<SeedRow>): List<SeedGroup> {
 }
 
 @Composable
-private fun SeedsCard(seeds: List<SeedRow>, balances: Map<String, Long> = emptyMap(), onChanged: () -> Unit) {
+private fun SeedsCard(seeds: List<SeedRow>, balances: Map<String, String> = emptyMap(), onChanged: () -> Unit) {
     val s = LocalAppStrings.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showAdd by remember { mutableStateOf(false) }
@@ -2392,7 +2383,7 @@ private fun SeedsCard(seeds: List<SeedRow>, balances: Map<String, Long> = emptyM
 }
 
 @Composable
-private fun SeedGroupItem(group: SeedGroup, balance: Long? = null, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
+private fun SeedGroupItem(group: SeedGroup, balance: String? = null, dimmed: Boolean = false, onDelete: (SeedRow) -> Unit) {
     val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val active = group.seeds.any { it.active }
@@ -2411,7 +2402,7 @@ private fun SeedGroupItem(group: SeedGroup, balance: Long? = null, dimmed: Boole
         // 2. 余额
         if (balance != null) {
             Text(
-                text = "${formatAmount(balance)} ZZ",
+                text = "$balance ZZ",
                 fontSize = 11.sp,
                 color = if (dimmed) TextSecondary else TextPrimary,
                 fontWeight = FontWeight.Medium,
@@ -2693,7 +2684,7 @@ private fun ExplorerCard(myAddress: String) {
             Divider()
             InfoGrid(
                 listOf(
-                    s.peer.addrBalance to formatAmount(r.optLong("balance", 0)),
+                    s.peer.addrBalance to formatRawAmount(rawBalanceFromJson(r.toString())),
                     s.peer.totalTxs to (r.optJSONArray("transactions")?.length() ?: 0).toString(),
                 )
             )
@@ -2704,12 +2695,11 @@ private fun ExplorerCard(myAddress: String) {
                 (0 until txs.length()).forEach { i ->
                     val t = txs.getJSONObject(i)
                     val amount = t.optString("amount")
-                    val amtLong = amount.toLongOrNull() ?: 0
                     val dir = if (t.optString("from_address") == query.trim()) "-" else "+"
                     Column(modifier = Modifier.padding(vertical = 5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "$dir${formatAmount(amtLong)}",
+                                text = "$dir${formatRawAmount(amount)}",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (dir == "+") OnlineGreen else MaterialTheme.colorScheme.error,

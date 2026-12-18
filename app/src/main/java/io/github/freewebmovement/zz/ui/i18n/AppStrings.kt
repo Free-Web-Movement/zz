@@ -78,6 +78,19 @@ data class LedgerStrings(
     val tickRecords: String,
     val memberCount: String,
     val fullTime: String,
+    val txDetails: String,
+    val fee: String,
+    val cycle: String,
+    val shardKey: String,
+    val parentHash: String,
+    val tickChainTail: String,
+    val distributionHash: String,
+    val totalAmount: String,
+    val genesisBlock: String,
+    val initialAllocation: String,
+    val jumpToEpoch: String,
+    val jump: String,
+    val epochNotFound: String,
 )
 
 /** 通用文本 */
@@ -558,6 +571,7 @@ data class ConnectionsStrings(
     val outbound: String,
     val bidirectional: String,
     val unidirectional: String,
+    val onlineUnidirectional: String,
     val okCount: String,
     val failCount: String,
     val connectedCount: String,

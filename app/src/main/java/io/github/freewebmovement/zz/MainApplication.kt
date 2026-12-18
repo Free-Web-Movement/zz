@@ -17,6 +17,7 @@ class MainApplication : Application() {
 
     override fun onCreate() {
         instance = this
+        StorageKeyProvider.install(this)
         app = MyApp.new(this)
         io.github.freewebmovement.android.noui.SeedList.ensure(this, File(app.fwmcRootDir()))
         io.github.freewebmovement.android.noui.ProfileSync.init(File(app.fwmcRootDir()))

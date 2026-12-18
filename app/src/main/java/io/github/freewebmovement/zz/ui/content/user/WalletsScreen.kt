@@ -45,7 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.freewebmovement.zz.ui.common.EmptyHint
 import io.github.freewebmovement.zz.ui.common.MonoText
-import io.github.freewebmovement.zz.ui.common.formatAmount
+import io.github.freewebmovement.zz.ui.common.formatRawAmount
+import io.github.freewebmovement.zz.ui.common.rawBalanceFromJson
 import io.github.freewebmovement.zz.ui.theme.AppTheme
 import io.github.freewebmovement.zz.ui.theme.TextMuted
 import io.github.freewebmovement.zz.ui.theme.TextPrimary
@@ -86,7 +87,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val scope = rememberCoroutineScope()
     var wallets by remember { mutableStateOf<List<WalletRow>>(emptyList()) }
-    var balances by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showCreate by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<WalletRow?>(null) }
     var bindTarget by remember { mutableStateOf<WalletRow?>(null) }
@@ -112,7 +113,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
             runCatching {
                 val addr = w.address
                 if (addr.isNotEmpty()) {
-                    b[addr] = JSONObject(FwmcApi.getBalance(addr)).optLong("balance", 0)
+                    b[addr] = formatRawAmount(rawBalanceFromJson(FwmcApi.getBalance(addr)))
                 }
             }
         }
@@ -183,7 +184,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                                 )
                             }
                             Text(
-                                "${formatAmount(balances[w.address] ?: 0L)} ZZ",
+                                "${balances[w.address] ?: "0"} ZZ",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,

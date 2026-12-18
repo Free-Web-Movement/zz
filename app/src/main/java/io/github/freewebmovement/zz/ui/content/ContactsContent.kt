@@ -104,26 +104,14 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
             }
             if (contacts != localMerged) contacts = localMerged
             onlineAddrs = runCatching {
-                val obj = JSONObject(FwmcApi.getConnections())
-                val peers = obj.optJSONArray("peers") ?: return@runCatching emptySet<String>()
-                (0 until peers.length()).mapNotNull { i ->
-                    val p = peers.optJSONObject(i) ?: return@mapNotNull null
-                    val addr = p.optString("wallet_addr", "")
-                    val connected = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                    if (connected && addr.isNotEmpty()) addr else null
-                }.toSet()
+                io.github.freewebmovement.android.noui.OnlineStatus.onlineAddresses()
             }.getOrDefault(emptySet())
             val map = mutableMapOf<String, String>()
             for (c in contacts) {
                 val bal = runCatching {
-                    val raw = FwmcApi.getBalance(c.address).trim()
-                    val v = if (raw.startsWith("{")) {
-                        val o = JSONObject(raw)
-                        o.optLong("balance", o.optLong("value", 0L))
-                    } else raw.toLongOrNull() ?: 0L
-                    val coins = v / 10_000_000_000L
-                    val rem = (v % 10_000_000_000L).toString().padStart(10, '0').trimEnd('0')
-                    if (rem.isEmpty()) coins.toString() else "$coins.$rem"
+                    io.github.freewebmovement.zz.ui.common.formatRawAmount(
+                        io.github.freewebmovement.zz.ui.common.rawBalanceFromJson(FwmcApi.getBalance(c.address))
+                    )
                 }.getOrDefault("")
                 if (bal.isNotEmpty()) map[c.address] = bal
             }

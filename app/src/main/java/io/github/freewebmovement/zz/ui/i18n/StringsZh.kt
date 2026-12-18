@@ -185,7 +185,7 @@ val StringsZh = AppStrings(
             HelpBlock(
                 group = "入门",
                 title = "主要改进",
-                body = "1. 以真实资源而非算力/电力作为贡献度量；2. 手机即可运行完整节点，无需专业矿机；3. 地址由公钥哈希生成，IP 变化不影响身份识别；4. 基于 IP 直连而非 DNS，抗域名污染；5. 聊天、钱包、账本一体化，无中心聊天服务器；6. 点对点加密（X25519 + XChaCha20-Poly1305）与 NAT 穿透；7. tick/见证环哈希全网可复算、可同步校验；8. 支持 PWA / Web UI 与可扩展服务。"
+                body = "1. 以真实资源而非算力/电力作为贡献度量；2. 手机即可运行完整节点，无需专业矿机；3. 地址由公钥哈希生成，IP 变化不影响身份识别；4. 基于 IP 直连而非 DNS，抗域名污染；5. 聊天、钱包、账本一体化，无中心聊天服务器；6. 点对点加密（ML-KEM-768 + XChaCha20-Poly1305）与 NAT 穿透；7. tick/见证环哈希全网可复算、可同步校验；8. 支持 PWA / Web UI 与可扩展服务。"
             ),
             HelpBlock(
                 group = "核心概念",
@@ -522,6 +522,7 @@ val StringsZh = AppStrings(
         outbound = "连出",
         bidirectional = "双向",
         unidirectional = "单向",
+        onlineUnidirectional = "在线（单向）",
         okCount = "✓ 双向 %d",
         failCount = "✗ 单向 %d",
         connectedCount = "✓ 已连接 %d",
@@ -815,5 +816,18 @@ val StringsZh = AppStrings(
         tickRecords = "逐 Tick 见证记录",
         memberCount = "成员数",
         fullTime = "全勤",
+        txDetails = "交易详情",
+        fee = "手续费",
+        cycle = "周期",
+        shardKey = "分片键",
+        parentHash = "父哈希",
+        tickChainTail = "Tick 链尾",
+        distributionHash = "分发哈希",
+        totalAmount = "总额",
+        genesisBlock = "创世区块",
+        initialAllocation = "初始分配",
+        jumpToEpoch = "输入 epoch 跳转",
+        jump = "跳转",
+        epochNotFound = "未找到该 epoch",
     ),
 )

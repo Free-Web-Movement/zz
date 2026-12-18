@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <root-path name="root" path="." />
+    <files-path name="update" path="update/" />
     <external-path path="Android/data/" name="files_root" />
     <external-path path="." name="external_storage_root" />
 </paths>

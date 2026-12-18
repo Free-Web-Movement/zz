@@ -114,6 +114,10 @@ object FwmcApi {
     suspend fun getLedgerBlocks(limit: Int = 50): String =
         io { apiGetLedgerBlocks(limit) }
 
+    /** 按 epoch 精确查询区块（含完整交易详情）。 */
+    suspend fun getLedgerBlockEpoch(epoch: Long): String =
+        io { apiGetLedgerBlockEpoch(epoch) }
+
     /** tick 记录；`epoch <= 0` 表示全部。 */
     suspend fun getLedgerTicks(epoch: Long = 0, limit: Int = 100): String =
         io { apiGetLedgerTicks(epoch, limit) }
@@ -164,6 +168,11 @@ object FwmcApi {
     /** Set local data dir (accounts/wallets root); call once at app start. */
     fun initDataDir(dir: String) {
         apiInitDataDir(dir)
+    }
+
+    /** Provide 32-byte at-rest storage key from platform keystore. */
+    fun setStorageKey(key: ByteArray) {
+        nativeSetStorageKey(key)
     }
 
     /** List local accounts (id/name). */
@@ -232,6 +241,7 @@ object FwmcApi {
     private external fun apiGetLedgerAllocations(epoch: Long, limit: Int): String
     private external fun apiGetLedgerBalances(limit: Int): String
     private external fun apiGetLedgerBlocks(limit: Int): String
+    private external fun apiGetLedgerBlockEpoch(epoch: Long): String
     private external fun apiGetLedgerTicks(epoch: Long, limit: Int): String
     private external fun apiGetLedgerRings(epoch: Long, limit: Int): String
     private external fun apiGetConfig(): String
@@ -246,6 +256,7 @@ object FwmcApi {
     private external fun apiSetAvatarFor(address: String, image: ByteArray): String
     private external fun apiQrMatrix(data: String): String
     private external fun apiInitDataDir(dir: String): String
+    private external fun nativeSetStorageKey(key: ByteArray)
     private external fun apiListAccounts(): String
     private external fun apiCurrentAccount(): String
     private external fun apiCreateAccount(name: String, password: String): String

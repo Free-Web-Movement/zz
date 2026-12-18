@@ -72,6 +72,18 @@ fun formatRawAmount(raw: String): String =
 /** Raw ledger amount as Long -> human-readable string (10 decimals). */
 fun formatAmount(raw: Long): String = formatRawAmount(java.math.BigInteger.valueOf(raw))
 
+/** 从余额 JSON 文本中直接提取原始整数字符串，避免大额 u128 被 JSONObject 转成 Long/Double 后溢出。 */
+fun rawBalanceFromJson(raw: String): String {
+    val text = raw.trim()
+    if (!text.startsWith("{")) return text
+    for (key in listOf("balance", "my_balance", "value", "data")) {
+        val pattern = "\"" + key + "\"" + "\\s*:\\s*\"?([0-9]+)\"?"
+        val m = Regex(pattern).find(text)
+        if (m != null) return m.groupValues[1]
+    }
+    return "0"
+}
+
 /** Shorten a long address for list display. */
 fun shortAddr(addr: String, keep: Int = 14): String =
     if (addr.length <= keep * 2) addr else addr.take(keep) + ".."

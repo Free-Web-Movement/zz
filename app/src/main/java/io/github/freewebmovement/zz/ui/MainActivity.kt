@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import io.github.freewebmovement.zz.ClientUpdater
 import io.github.freewebmovement.zz.ui.content.FwmcSession
 import io.github.freewebmovement.zz.ui.content.LoginScreen
 import io.github.freewebmovement.zz.ui.theme.AppTheme
@@ -44,7 +45,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             ZzTheme {
                 io.github.freewebmovement.zz.ui.i18n.AppLangProvider {
-                    LaunchedEffect(Unit) { FwmcSession.refresh() }
+                    LaunchedEffect(Unit) {
+                        FwmcSession.refresh()
+                        runCatching { ClientUpdater.checkAndInstall(applicationContext) }
+                    }
                     Scaffold(modifier = Modifier.fillMaxSize()) {
                         if (FwmcSession.current == null) {
                             LoginScreen()

@@ -1,6 +1,7 @@
 package io.github.freewebmovement.zz.ui.content
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,9 +32,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.freewebmovement.zz.ui.common.Divider
 import io.github.freewebmovement.zz.ui.common.EmptyHint
 import io.github.freewebmovement.zz.ui.common.KeyValueRow
 import io.github.freewebmovement.zz.ui.common.MonoText
+import io.github.freewebmovement.zz.ui.common.formatRawAmount
 import io.github.freewebmovement.zz.ui.common.SectionCard
 import io.github.freewebmovement.zz.ui.common.rememberFwmcNodeSnapshot
 import io.github.freewebmovement.zz.ui.common.shortAddr
@@ -44,6 +47,7 @@ import io.github.freewebmovement.zz.ui.theme.TextMuted
 import io.github.freewebmovement.zz.ui.theme.TextPrimary
 import io.github.freewebmovement.zz.ui.theme.TextSecondary
 import io.github.freewebmovement.zz.ui.theme.WxBg
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
@@ -327,47 +331,282 @@ private fun EpochsSection(s: LedgerStrings) {
 // ---------------- 区块 ----------------
 
 @Composable
-private fun BlocksSection(s: LedgerStrings) {
+fun BlockchainBlocksSection() {
+    val s = LocalAppStrings.current.ledger
     var items by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var genesis by remember { mutableStateOf<JSONObject?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(0) }
+    var dynamicBlocks by remember { mutableStateOf<Map<Long, List<JSONObject>>>(emptyMap()) }
+    var jumpText by remember { mutableStateOf("") }
+    var jumpMsg by remember { mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
     LaunchedEffect(Unit) {
-        items = ok(FwmcApi.getLedgerBlocks(50))?.items() ?: emptyList()
+        items = ok(FwmcApi.getLedgerBlocks(500))?.items() ?: emptyList()
+        genesis = ok(FwmcApi.getGenesis())
         loaded = true
     }
+    if (!loaded) {
+        SectionCard(title = s.blocks) { Text(s.noData, color = TextMuted, fontSize = 13.sp) }
+        return
+    }
 
-    SectionCard(title = s.blocks) {
-        when {
-            !loaded -> Text(s.noData, color = TextMuted, fontSize = 13.sp)
-            items.isEmpty() -> EmptyHint(s.noData)
-            else -> items.forEach { b ->
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${s.epochLabel} ${b.num("epoch")}",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${s.blockHeight} ${b.num("height")}",
-                            fontSize = 11.sp,
-                            color = TextSecondary,
-                        )
+    // 区块链按 epoch 分页：每个 epoch 一页，最新 epoch 在前，epoch 0 为创世（初始分配）。
+    val baseEpochs = (items.map { it.num("epoch") } + dynamicBlocks.keys).distinct()
+    val epochs = (baseEpochs + 0L).distinct().sortedDescending()
+    val safePage = page.coerceIn(0, maxOf(0, epochs.size - 1))
+    val currentEpoch = epochs.getOrNull(safePage) ?: 0L
+    val maxEpoch = baseEpochs.maxOrNull() ?: 0L
+
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(enabled = safePage > 0, onClick = { page = safePage - 1 }) { Text(s.prev) }
+            Text(s.pageTemplate.format(safePage + 1, epochs.size), fontSize = 12.sp, color = TextSecondary)
+            TextButton(enabled = safePage < epochs.size - 1, onClick = { page = safePage + 1 }) { Text(s.next) }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = jumpText,
+                onValueChange = { jumpText = it.filter { c -> c.isDigit() }.take(12) },
+                label = { Text(s.jumpToEpoch, fontSize = 12.sp) },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 12.sp),
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = {
+                    val target = jumpText.trim().toLongOrNull()
+                    jumpMsg = ""
+                    if (target == null || target < 0) {
+                        jumpMsg = s.epochNotFound
+                    } else if (epochs.contains(target)) {
+                        page = epochs.indexOf(target)
+                    } else if (target > maxEpoch) {
+                        jumpMsg = s.epochNotFound
+                    } else {
+                        scope.launch {
+                            val list = ok(FwmcApi.getLedgerBlockEpoch(target))?.items() ?: emptyList()
+                            if (list.isEmpty()) {
+                                jumpMsg = s.epochNotFound
+                            } else {
+                                dynamicBlocks = dynamicBlocks + (target to list)
+                                val nextEpochs = (baseEpochs + target + 0L).distinct().sortedDescending()
+                                page = nextEpochs.indexOf(target).coerceAtLeast(0)
+                            }
+                        }
                     }
-                    Text(
-                        text = "${s.txCount} ${b.num("tx_count")}  ·  " +
-                            "${s.tickCount} ${b.num("tick_count")}  ·  " +
-                            "${s.totalReward} ${b.optString("total_amount_display")}",
-                        fontSize = 11.sp,
-                        color = TextSecondary,
-                    )
-                    MonoText(text = b.optString("hash"), fontSize = 10, color = TextMuted, maxLines = 1)
-                    Text(text = b.optString("time"), fontSize = 10.sp, color = TextMuted)
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.padding(start = 8.dp),
+            ) { Text(s.jump, fontSize = 12.sp) }
+        }
+        if (jumpMsg.isNotEmpty()) {
+            Text(jumpMsg, fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 3.dp))
+        }
+    }
+
+    if (currentEpoch == 0L) {
+        val title = "${s.epochLabel} 0 · ${s.initialAllocation}"
+        SectionCard(title = title) {
+            GenesisAllocationList(s, genesis)
+        }
+    } else {
+        val epochBlocks = (dynamicBlocks[currentEpoch] ?: items.filter { it.num("epoch") == currentEpoch })
+            .sortedByDescending { it.num("height") }
+        SectionCard(title = "${s.epochLabel} $currentEpoch") {
+            if (epochBlocks.isEmpty()) {
+                EmptyHint(s.noData)
+            } else {
+                epochBlocks.forEachIndexed { idx, b ->
+                    if (idx > 0) Divider()
+                    BlockDetail(s, b)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun GenesisAllocationList(s: LedgerStrings, genesis: JSONObject?) {
+    val g = genesis
+    if (g == null) {
+        EmptyHint(s.noData)
+        return
+    }
+    val allocations = g.optJSONArray("allocations")
+    val supplyRaw = g.optString("genesis_supply").toBigIntegerOrNull() ?: java.math.BigInteger.ZERO
+    var totalWeight = java.math.BigInteger.ZERO
+    val weights = mutableListOf<java.math.BigInteger>()
+    if (allocations != null) {
+        for (i in 0 until allocations.length()) {
+            val o = allocations.optJSONObject(i) ?: continue
+            val w = o.optString("weight").toBigIntegerOrNull() ?: java.math.BigInteger.ZERO
+            weights.add(w)
+            totalWeight = totalWeight.add(w)
+        }
+    }
+    Text(
+        text = "${s.genesisBlock}: ${formatRawAmount(supplyRaw)} ZZ",
+        fontSize = 12.sp,
+        color = TextSecondary,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
+    if (allocations == null || allocations.length() == 0) {
+        EmptyHint(s.noData)
+        return
+    }
+    for (i in 0 until allocations.length()) {
+        val o = allocations.optJSONObject(i) ?: continue
+        val w = weights.getOrElse(i) { java.math.BigInteger.ZERO }
+        val amount = if (totalWeight > java.math.BigInteger.ZERO)
+            supplyRaw.multiply(w).divide(totalWeight) else java.math.BigInteger.ZERO
+        if (i > 0) Divider()
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = o.optString("percentage") + "%",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatRawAmount(amount),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = IncomeGreen,
+                )
+            }
+            MonoText(text = "${s.address}: ${o.optString("address")}", fontSize = 10, color = TextSecondary, maxLines = 2)
+            Text(text = "${s.weight}: ${o.optString("weight")}", fontSize = 10.sp, color = TextMuted)
+        }
+    }
+}
+
+@Composable
+private fun BlockDetail(s: LedgerStrings, b: JSONObject) {
+    val key = "${b.num("epoch")}:${b.num("height")}:${b.optString("hash")}"
+    var expanded by remember(key) { mutableStateOf(true) }
+    var txPage by remember(key) { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+            .padding(vertical = 5.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${s.blockHeight} ${b.num("height")}",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${s.txCount} ${b.num("tx_count")}",
+                fontSize = 11.sp,
+                color = TextSecondary,
+            )
+        }
+        Text(
+            text = "${s.tickCount} ${b.num("tick_count")}  ·  " +
+                "${s.totalAmount} ${b.optString("total_amount_display")}",
+            fontSize = 11.sp,
+            color = TextSecondary,
+        )
+        MonoText(text = "${s.hash}: ${b.optString("hash")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        MonoText(text = "${s.parentHash}: ${b.optString("pre_hash")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        if (b.optString("distribution_hash").isNotEmpty()) {
+            MonoText(text = "${s.distributionHash}: ${b.optString("distribution_hash")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        }
+        if (b.optString("tick_chain_tail").isNotEmpty()) {
+            MonoText(text = "${s.tickChainTail}: ${b.optString("tick_chain_tail")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        }
+        Text(text = "${s.time}: ${b.optString("time")}", fontSize = 10.sp, color = TextMuted)
+        if (expanded) {
+            val txs = b.optJSONArray("transactions")
+            val count = txs?.length() ?: 0
+            if (count > 0 && txs != null) {
+                val pageSize = 20
+                val totalPages = maxOf(1, (count + pageSize - 1) / pageSize)
+                val safeTxPage = txPage.coerceIn(0, totalPages - 1)
+                Text(
+                    text = "${s.txDetails} ($count)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                )
+                val start = safeTxPage * pageSize
+                val end = minOf(count, start + pageSize)
+                for (i in start until end) {
+                    val tx = txs.optJSONObject(i) ?: continue
+                    if (i > start) Divider()
+                    TxDetailRow(s, tx)
+                }
+                if (totalPages > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(enabled = safeTxPage > 0, onClick = { txPage = safeTxPage - 1 }) { Text(s.prev) }
+                        Text(s.pageTemplate.format(safeTxPage + 1, totalPages), fontSize = 11.sp, color = TextSecondary)
+                        TextButton(enabled = safeTxPage < totalPages - 1, onClick = { txPage = safeTxPage + 1 }) { Text(s.next) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TxDetailRow(s: LedgerStrings, tx: JSONObject) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = tx.optString("tx_type"),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = tx.optString("amount_display"),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = IncomeGreen,
+            )
+        }
+        MonoText(text = "${s.from}: ${tx.optString("from")}", fontSize = 10, color = TextSecondary, maxLines = 2)
+        MonoText(text = "${s.to}: ${tx.optString("to")}", fontSize = 10, color = TextSecondary, maxLines = 2)
+        Text(
+            text = "${s.fee} ${tx.optString("fee_display")}  ·  " +
+                "${s.epochLabel} ${tx.num("epoch")}  ·  ${s.cycle} ${tx.num("cycle")}",
+            fontSize = 10.sp,
+            color = TextMuted,
+        )
+        MonoText(text = "${s.hash}: ${tx.optString("hash")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        MonoText(text = "${s.parentHash}: ${tx.optString("pre_hash")}", fontSize = 9, color = TextMuted, maxLines = 2)
+        if (tx.optString("shard_key").isNotEmpty()) {
+            MonoText(text = "${s.shardKey}: ${tx.optString("shard_key")}", fontSize = 9, color = TextMuted, maxLines = 1)
+        }
+        Text(text = tx.optString("time"), fontSize = 10.sp, color = TextMuted)
+    }
+}
+
+@Composable
+private fun BlocksSection(s: LedgerStrings) {
+    BlockchainBlocksSection()
 }
 
 // ---------------- 见证环 ----------------

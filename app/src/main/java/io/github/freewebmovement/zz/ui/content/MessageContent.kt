@@ -329,15 +329,7 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
         val rawContacts = parseContacts(FwmcApi.getContacts())
         val convs = parseConversations(FwmcApi.getConversations())
         val online = runCatching {
-            val peers = JSONObject(FwmcApi.getConnections()).optJSONArray("peers")
-                ?: return@runCatching emptySet<String>()
-            (0 until peers.length()).mapNotNull { i ->
-                val p = peers.getJSONObject(i)
-                val addr = p.optString("wallet_addr").ifEmpty { p.optString("node_id") }
-                val connected = p.optBoolean("connected", false) ||
-                    p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                if (connected && addr.isNotEmpty()) addr else null
-            }.toSet()
+            io.github.freewebmovement.android.noui.OnlineStatus.onlineAddresses()
         }.getOrDefault(emptySet())
         val allAddrs = (rawContacts.map { it.address } + convs.map { it.address }).distinct()
         val prevByAddr = sessions.associateBy { it.address }
@@ -452,8 +444,6 @@ internal fun PeerDetailsDialog(
                     val a = p.optString("wallet_addr").ifEmpty { p.optString("node_id") }
                     if (a == address) {
                         ip = p.optString("ip")
-                        online = p.optBoolean("connected", false) ||
-                            p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
                     }
                 }
             }
@@ -464,11 +454,13 @@ internal fun PeerDetailsDialog(
                         val o = nodes.getJSONObject(i)
                         if (o.optString("address") == address) {
                             ip = o.optString("ip")
-                            online = o.optBoolean("connected", false)
                         }
                     }
                 }
             }
+            online = runCatching {
+                io.github.freewebmovement.android.noui.OnlineStatus.onlineAddresses().contains(address)
+            }.getOrDefault(false)
         }
     }
     AlertDialog(

@@ -184,7 +184,7 @@ val StringsEn = AppStrings(
             HelpBlock(
                 group = "Getting started",
                 title = "Key improvements",
-                body = "1. Contribution measured by real resources rather than hash power/energy; 2. A full node runs on a phone, no mining rig; 3. Addresses are public-key hashes, so identity survives IP changes; 4. Direct IP connectivity instead of DNS, resisting domain poisoning; 5. Chat, wallet and ledger are integrated without a central chat server; 6. Peer-to-peer encryption (X25519 + XChaCha20-Poly1305) and NAT traversal; 7. Tick/ring hashes are publicly reproducible and sync-verified; 8. PWA/Web UI and extensible services."
+                body = "1. Contribution measured by real resources rather than hash power/energy; 2. A full node runs on a phone, no mining rig; 3. Addresses are public-key hashes, so identity survives IP changes; 4. Direct IP connectivity instead of DNS, resisting domain poisoning; 5. Chat, wallet and ledger are integrated without a central chat server; 6. Peer-to-peer encryption (ML-KEM-768 + XChaCha20-Poly1305) and NAT traversal; 7. Tick/ring hashes are publicly reproducible and sync-verified; 8. PWA/Web UI and extensible services."
             ),
             HelpBlock(
                 group = "Core concepts",
@@ -521,6 +521,7 @@ val StringsEn = AppStrings(
         outbound = "Outbound",
         bidirectional = "Bidirectional",
         unidirectional = "Unidirectional",
+        onlineUnidirectional = "Online (one-way)",
         okCount = "✓ Bidirectional %d",
         failCount = "✗ Unidirectional %d",
         connectedCount = "✓ Connected %d",
@@ -814,5 +815,18 @@ val StringsEn = AppStrings(
         tickRecords = "Tick Witness Records",
         memberCount = "Members",
         fullTime = "Full-time",
+        txDetails = "Transaction details",
+        fee = "Fee",
+        cycle = "Cycle",
+        shardKey = "Shard key",
+        parentHash = "Parent hash",
+        tickChainTail = "Tick chain tail",
+        distributionHash = "Distribution hash",
+        totalAmount = "Total amount",
+        genesisBlock = "Genesis block",
+        initialAllocation = "Initial allocation",
+        jumpToEpoch = "Jump to epoch",
+        jump = "Go",
+        epochNotFound = "Epoch not found",
     ),
 )

@@ -142,7 +142,10 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
             Text(s.connections.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
         }
 
-        val okCount = rows.size
+        val okCount = rows.count { row ->
+            val hasLink = row.outboundRemote.isNotEmpty() || row.inboundRemote.isNotEmpty()
+            hasLink && (if (isPublicPeer(row)) row.bidirectional else true)
+        }
         SectionCard(title = s.connections.p2pConnections.format(rows.size)) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -189,11 +192,19 @@ fun ConnectionsScreen(onBack: () -> Unit = {}, onChat: (String, String) -> Unit 
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(active = row.bidirectional)
+                                val hasLink = row.outboundRemote.isNotEmpty() || row.inboundRemote.isNotEmpty()
+                                val external = isPublicPeer(row)
+                                // 内网节点单连接也在线；公网节点必须双向才算在线。
+                                val online = hasLink && (if (external) row.bidirectional else true)
+                                StatusDot(active = online)
                                 Text(
-                                    if (row.bidirectional) s.connections.bidirectional else s.connections.unidirectional,
+                                    when {
+                                        row.bidirectional -> s.connections.bidirectional
+                                        online -> s.connections.onlineUnidirectional
+                                        else -> s.connections.unidirectional
+                                    },
                                     fontSize = 10.sp,
-                                    color = if (row.bidirectional) OnlineGreen else TextMuted,
+                                    color = if (online) OnlineGreen else TextMuted,
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                                 if (row.nodeId.isNotEmpty()) {
@@ -387,6 +398,30 @@ private fun PeerConn.toConnRow(): ConnRow = ConnRow(
     inboundRemote = if (inboundRemotePort > 0) inboundRemotePort.toString() else "",
     bidirectional = connected,
 )
+
+private fun isPublicHost(raw: String): Boolean {
+    if (raw.isBlank()) return false
+    val host = raw.trim().removePrefix("[").substringBeforeLast("]")
+        .let { if (it.count { c -> c == ':' } == 1) it.substringBefore(':') else it }
+    if (host.isBlank()) return false
+    if (host.contains(':')) {
+        val v = host.lowercase()
+        return v != "::1" && v != "::" && !v.startsWith("fe80") && !v.startsWith("fc") && !v.startsWith("fd")
+    }
+    val parts = host.split('.')
+    if (parts.size != 4) return false
+    val a = parts[0].toIntOrNull() ?: return false
+    val b = parts[1].toIntOrNull() ?: return false
+    if (a == 10 || a == 127 || a == 0) return false
+    if (a == 169 && b == 254) return false
+    if (a == 172 && b in 16..31) return false
+    if (a == 192 && b == 168) return false
+    if (a == 100 && b in 64..127) return false
+    return true
+}
+
+private fun isPublicPeer(row: ConnRow): Boolean =
+    isPublicHost(row.ip) || row.allIps.any { isPublicHost(it) }
 
 private fun shortAddr(addr: String, keep: Int = 14): String =
     if (addr.length <= keep * 2) addr else addr.take(keep) + ".." + addr.takeLast(6)
