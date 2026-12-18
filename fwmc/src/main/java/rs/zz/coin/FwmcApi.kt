@@ -170,11 +170,6 @@ object FwmcApi {
         apiInitDataDir(dir)
     }
 
-    /** Provide 32-byte at-rest storage key from platform keystore. */
-    fun setStorageKey(key: ByteArray) {
-        nativeSetStorageKey(key)
-    }
-
     /** List local accounts (id/name). */
     suspend fun listAccounts(): String = io { apiListAccounts() }
 
@@ -210,7 +205,9 @@ object FwmcApi {
     suspend fun deleteWallet(name: String): String = io { apiDeleteWallet(name) }
 
     /** Bind wallet as node primary (effective after node restart). */
-    suspend fun bindWallet(name: String): String = io { apiBindWallet(name) }
+    /** Bind a wallet; password is required only when the wallet has one. */
+    suspend fun bindWallet(name: String, password: String = ""): String =
+        io { apiBindWalletWithPassword(name, password) }
 
     private suspend inline fun io(crossinline block: () -> String): String =
         withContext(Dispatchers.IO) { block().ifEmpty { """{"success":false,"error":"empty"}""" } }
@@ -256,7 +253,6 @@ object FwmcApi {
     private external fun apiSetAvatarFor(address: String, image: ByteArray): String
     private external fun apiQrMatrix(data: String): String
     private external fun apiInitDataDir(dir: String): String
-    private external fun nativeSetStorageKey(key: ByteArray)
     private external fun apiListAccounts(): String
     private external fun apiCurrentAccount(): String
     private external fun apiCreateAccount(name: String, password: String): String
@@ -270,6 +266,7 @@ object FwmcApi {
     private external fun apiCheckPort(port: Int): String
     private external fun apiDeleteWallet(name: String): String
     private external fun apiBindWallet(name: String): String
+    private external fun apiBindWalletWithPassword(name: String, password: String): String
 
     init {
         System.loadLibrary("fwmc")

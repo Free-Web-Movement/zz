@@ -62,6 +62,7 @@ private data class WalletRow(
     val name: String,
     val address: String,
     val bound: Boolean,
+    val hasPassword: Boolean,
 )
 
 /** 助记词语言选项（bip39 all-languages 子集，含用户要求的英/中）。 */
@@ -91,6 +92,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
     var showCreate by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<WalletRow?>(null) }
     var bindTarget by remember { mutableStateOf<WalletRow?>(null) }
+    var bindPasswordTarget by remember { mutableStateOf<WalletRow?>(null) }
     var mnemonicBackup by remember { mutableStateOf<Pair<String, String>?>(null) } // name to words
     var refresh by remember { mutableIntStateOf(0) }
 
@@ -102,7 +104,14 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
                         val it = arr.optJSONObject(i) ?: continue
-                        add(WalletRow(it.optString("name"), it.optString("address"), it.optBoolean("bound")))
+                        add(
+                            WalletRow(
+                                name = it.optString("name"),
+                                address = it.optString("address"),
+                                bound = it.optBoolean("bound"),
+                                hasPassword = it.optBoolean("has_password", false),
+                            )
+                        )
                     }
                 }
             }.distinctBy { it.address.ifEmpty { it.name } }
@@ -155,6 +164,11 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                                 if (w.bound) {
                                     Surface(color = AppTheme.preset.primary, shape = RoundedCornerShape(4.dp)) {
                                         Text(s.wallets.bound, color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    }
+                                }
+                                if (w.hasPassword) {
+                                    Surface(color = TextMuted, shape = RoundedCornerShape(4.dp), modifier = Modifier.padding(start = 6.dp)) {
+                                        Text(s.wallets.hasPassword, color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                     }
                                 }
                             }
@@ -246,19 +260,85 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
             text = { Text(s.wallets.bindConfirmTemplate.format(w.name)) },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch {
-                        runCatching { FwmcApi.bindWallet(w.name) }
-                        val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
-                        io.github.freewebmovement.android.noui.FwmcService.stop(ctx)
-                        kotlinx.coroutines.delay(500)
-                        io.github.freewebmovement.android.noui.FwmcService.start(ctx)
-                        bindTarget = null; refresh++
+                    if (w.hasPassword) {
+                        bindPasswordTarget = w
+                        bindTarget = null
+                    } else {
+                        scope.launch {
+                            runCatching { FwmcApi.bindWallet(w.name) }
+                            val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                            io.github.freewebmovement.android.noui.FwmcService.stop(ctx)
+                            kotlinx.coroutines.delay(500)
+                            io.github.freewebmovement.android.noui.FwmcService.start(ctx)
+                            bindTarget = null; refresh++
+                        }
                     }
                 }) { Text(s.wallets.bindAndRestart, color = MaterialTheme.colorScheme.primary) }
             },
             dismissButton = { TextButton(onClick = { bindTarget = null }) { Text(s.wallets.restartLater, color = TextSecondary) } },
         )
     }
+
+    // ---- 切换加密钱包的密码验证 ----
+    bindPasswordTarget?.let { w ->
+        BindPasswordDialog(
+            name = w.name,
+            onDismiss = { bindPasswordTarget = null },
+            onBound = { bindPasswordTarget = null; refresh++ },
+        )
+    }
+}
+
+@Composable
+private fun BindPasswordDialog(
+    name: String,
+    onDismiss: () -> Unit,
+    onBound: () -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.wallets.bindPasswordTitle) },
+        text = {
+            Column {
+                Text(s.wallets.bindConfirmTemplate.format(name), fontSize = 13.sp, color = TextSecondary)
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; err = "" },
+                    label = { Text(s.wallets.bindPasswordLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    scope.launch {
+                        val r = runCatching { JSONObject(FwmcApi.bindWallet(name, password)) }
+                            .getOrDefault(JSONObject())
+                        if (r.optBoolean("success")) {
+                            val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                            io.github.freewebmovement.android.noui.FwmcService.stop(ctx)
+                            kotlinx.coroutines.delay(500)
+                            io.github.freewebmovement.android.noui.FwmcService.start(ctx)
+                            onBound()
+                        } else {
+                            err = r.optString("error", s.wallets.bindPasswordTitle)
+                        }
+                    }
+                },
+                enabled = password.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) { Text(s.wallets.bindAndRestart) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.wallets.cancel) } },
+    )
 }
 
 @Composable
