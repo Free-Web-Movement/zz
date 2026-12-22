@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 
@@ -34,12 +35,38 @@ class FwmcService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopNode()
                 SystemStatusNotifier.setNode(this, false, "已停止")
                 stopForeground(STOP_FOREGROUND_DETACH)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_START -> if (controller == null) startNode()
+            ACTION_RESTART -> {
+                stopNode()
+                startNode()
+            }
+            ACTION_CLEAR -> {
+                // 在同一个 Service 生命周期内完成 停节点 → 清数据 → 启节点，
+                // 避免 UI 侧 stopSelf() 与随后 startForegroundService() 的竞态
+                // 导致清除后节点没有恢复。
+                SystemStatusNotifier.setNode(this, true, "启动中…")
+                startForeground(
+                    SystemStatusNotifier.NOTIFICATION_ID,
+                    SystemStatusNotifier.build(this)
+                )
+                stopNode()
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        JSONObject(FwmcApi.clearAllExceptWalletAndProfile())
+                            .optBoolean("success", false)
+                    }
+                    withContext(Dispatchers.Main) {
+                        // 无论清除结果如何都恢复节点；清除标记保证此时无网络。
+                        startNode()
+                    }
+                }
+            }
+            ACTION_START -> startNode()
             else -> startNode()
         }
         return START_STICKY
@@ -51,6 +78,10 @@ class FwmcService : Service() {
     }
 
     private fun startNode() {
+        // 确保不会出现旧节点仍占用端口/地址而新节点绑定失败的情况。
+        if (controller != null) {
+            stopNode()
+        }
         acquireWakeLock()
         ensureBatteryOptimizationExempt()
         SystemStatusNotifier.setNode(this, true, "启动中…")
@@ -164,6 +195,8 @@ class FwmcService : Service() {
         // v2：提高通道重要性到 DEFAULT 以在状态栏显示图标（旧 fwmc_service 通道保留 LOW，无法覆盖）
         const val ACTION_START = "io.github.freewebmovement.fwmc.START"
         const val ACTION_STOP = "io.github.freewebmovement.fwmc.STOP"
+        const val ACTION_RESTART = "io.github.freewebmovement.fwmc.RESTART"
+        const val ACTION_CLEAR = "io.github.freewebmovement.fwmc.CLEAR"
 
         fun start(context: Context) {
             val intent = Intent(context, FwmcService::class.java)
@@ -175,6 +208,21 @@ class FwmcService : Service() {
                 action = ACTION_STOP
             }
             context.startService(intent)
+        }
+
+        fun restart(context: Context) {
+            val intent = Intent(context, FwmcService::class.java).apply {
+                action = ACTION_RESTART
+            }
+            context.startForegroundService(intent)
+        }
+
+        /** 停节点 → 清除钱包/profile 之外的数据 → 自动重启（全程在 Service 内）。 */
+        fun clear(context: Context) {
+            val intent = Intent(context, FwmcService::class.java).apply {
+                action = ACTION_CLEAR
+            }
+            context.startForegroundService(intent)
         }
     }
 }

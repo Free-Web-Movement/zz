@@ -455,7 +455,7 @@ private fun GenesisAllocationList(s: LedgerStrings, genesis: JSONObject?) {
         }
     }
     Text(
-        text = "${s.genesisBlock}: ${formatRawAmount(supplyRaw)} ZZ",
+        text = "${s.genesisBlock}: ${formatRawAmount(supplyRaw)} zZ",
         fontSize = 12.sp,
         color = TextSecondary,
         modifier = Modifier.padding(bottom = 6.dp),

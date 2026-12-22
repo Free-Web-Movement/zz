@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.freewebmovement.zz.MainApplication
 import kotlinx.coroutines.delay
+import org.json.JSONObject
+import rs.zz.coin.FwmcApi
 
 /**
  * Snapshot of the embedded fwmc node state, refreshed every [periodMs] ms so
@@ -27,10 +29,16 @@ fun rememberFwmcNodeSnapshot(periodMs: Long = 2000): FwmcNodeSnapshot {
     LaunchedEffect(periodMs) {
         while (true) {
             val c = MainApplication.getApp().fwmc
+            val running = c?.isRunning == true
+            val liveAddress = if (running) {
+                runCatching {
+                    JSONObject(FwmcApi.getData()).optString("my_address")
+                }.getOrDefault("")
+            } else ""
             snap = FwmcNodeSnapshot(
-                running = c?.isRunning == true,
+                running = running,
                 port = c?.port ?: 0,
-                address = c?.address ?: "",
+                address = liveAddress.ifEmpty { c?.address ?: "" },
             )
             delay(periodMs)
         }

@@ -177,6 +177,7 @@ data class MessageStrings(
     val transferTitle: String,
     val amount: String,
     val noteOptional: String,
+    val noteLabel: String,
     val sendSuccess: String,
     val redEnvelopeSent: String,
     val transferSent: String,
@@ -361,6 +362,7 @@ data class AccountStrings(
     val switchTemplate: String,
     val switchHint: String,
     val repairHint: String,
+    val restoreAccount: String,
 )
 
 /** 个人资料编辑 */
@@ -449,6 +451,26 @@ data class WalletsStrings(
     val back: String,
     val delete: String,
     val cancel: String,
+    val restoreWallet: String,
+    val restoreTitle: String,
+    val restoreHint: String,
+    val mnemonicPhrase: String,
+    val restoreButton: String,
+    val restoreFailed: String,
+    val exportMnemonic: String,
+    val exportMnemonicTitle: String,
+    val exportPasswordLabel: String,
+    val exportFailed: String,
+    val done: String,
+    val securityReminder: String,
+    val saveMnemonic: String,
+    val mnemonicSaved: String,
+    val saveFailed: String,
+    val deleteMnemonic: String,
+    val deleteMnemonicConfirm: String,
+    val deleteMnemonicAck: String,
+    val mnemonicDeleted: String,
+    val deleteMnemonicFailed: String,
 )
 
 /** 服务器（PeerContent 服务器相关） */
@@ -491,6 +513,11 @@ data class ServerStrings(
     val serviceProvided: String,
     val copyIp: String,
     val copied: String,
+    val clearNetworkData: String,
+    val clearNetworkDataConfirm: String,
+    val clearNetworkDataAck: String,
+    val clearNetworkDataSuccess: String,
+    val clearNetworkDataFailed: String,
 )
 
 /** 服务页（底部「服务」tab）：每个服务拥有设置 / 服务器信息 / 运行信息。 */

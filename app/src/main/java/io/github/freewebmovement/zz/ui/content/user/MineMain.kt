@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +97,7 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
         val app = MainApplication.getApp()
         val settings = app.settings
         val s = LocalAppStrings.current
+        var showClearDataDialog by remember { mutableStateOf(false) }
         with(settings) {
             val acctId = io.github.freewebmovement.zz.ui.content.FwmcSession.current?.first ?: ""
             val acctName = io.github.freewebmovement.zz.ui.content.FwmcSession.current?.second ?: ""
@@ -238,8 +242,59 @@ fun MineMain(updatePage: (value: PageType) -> Unit) {
                 EpochRow(updatePage)
             }
 
+            // 清除钱包与 profile 之外的全部数据：用于模拟新用户/新网络入网
+            RowItem2(
+                label = s.server.clearNetworkData,
+                trailing = {},
+                onClick = { showClearDataDialog = true },
+            )
+
             ThemeDialogHost()
             LanguageDialogHost()
+
+            if (showClearDataDialog) {
+                var ack by remember { mutableStateOf(false) }
+                AlertDialog(
+                    onDismissRequest = { showClearDataDialog = false },
+                    title = { Text(s.server.clearNetworkData) },
+                    text = {
+                        Column {
+                            Text(s.server.clearNetworkDataConfirm, fontSize = 13.sp, color = TextSecondary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 10.dp),
+                            ) {
+                                Checkbox(checked = ack, onCheckedChange = { ack = it })
+                                Text(s.server.clearNetworkDataAck, fontSize = 12.sp, color = TextPrimary)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = ack,
+                            onClick = {
+                                showClearDataDialog = false
+                                val ctx = ctx2
+                                // 由 Service 在一个生命周期内完成 停/清/启，避免
+                                // stopSelf 与 startForegroundService 的竞态。
+                                io.github.freewebmovement.android.noui.FwmcService.clear(ctx)
+                                android.widget.Toast.makeText(
+                                    ctx,
+                                    s.server.clearNetworkDataSuccess,
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            },
+                        ) {
+                            Text(s.common.delete, color = if (ack) MaterialTheme.colorScheme.error else TextSecondary)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearDataDialog = false }) {
+                            Text(s.common.cancel)
+                        }
+                    },
+                )
+            }
 
             // ── 四、帮助与关于 ──
             SectionTitle(s.mine.helpAboutGroup)
@@ -745,7 +800,7 @@ private fun WalletEntryCard(onClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(text = s.mine.walletRow.format(walletCount), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 Text(
-                    text = "${formatRawAmount(balance)} ZZ",
+                    text = "${formatRawAmount(balance)} zZ",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,

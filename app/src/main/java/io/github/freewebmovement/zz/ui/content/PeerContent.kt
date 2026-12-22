@@ -103,6 +103,9 @@ private data class ChainRow(
     val tickCount: Long,
     val weight: String,
     val isCurrent: Boolean,
+    val ip: String = "",
+    val port: Int = 0,
+    val isPublicIp: Boolean = false,
 )
 
 private data class RingMember(val ip: String, val port: Int, val nodeId: String, val active: Boolean)
@@ -148,8 +151,76 @@ private object WitnessChainCache {
     var onlineAddrs: Set<String> = emptySet()
     var connPeers: Map<String, WitnessParticipant> = emptyMap()
     var parentBase: String? = null
+    var preferredSeedBase: String? = null
     var balances: Map<String, String> = emptyMap()
     var profiles: Map<String, UserProfileData> = emptyMap()
+    /** 增量累积的见证者集合（key = address|ip:port，空 ip 时 key = address）。只增不减。 */
+    var stableParticipants: LinkedHashMap<String, WitnessParticipant> = linkedMapOf()
+}
+
+private fun witnessKey(address: String, ip: String, port: Int): String =
+    if (address.isEmpty()) "" else if (ip.isNotEmpty() || port > 0) "$address|$ip:$port" else address
+
+/** 合并单个见证者：保留首次出现的数据（IP/分组/昵称），动态数值只增不减。 */
+private fun mergeWitnessParticipant(
+    prev: WitnessParticipant?,
+    incoming: WitnessParticipant,
+): WitnessParticipant {
+    if (prev == null) return incoming
+    val weight = if (
+        incoming.weight.isNotEmpty() &&
+        incoming.weight != "0" &&
+        (prev.weight.isEmpty() || prev.weight == "0")
+    ) incoming.weight else prev.weight.ifEmpty { incoming.weight }
+    return prev.copy(
+        ip = prev.ip.ifEmpty { incoming.ip },
+        port = if (prev.port > 0) prev.port else incoming.port,
+        isPublicIp = prev.isPublicIp || incoming.isPublicIp,
+        tickCount = maxOf(prev.tickCount, incoming.tickCount),
+        isFullTime = prev.isFullTime || incoming.isFullTime,
+        isOnline = prev.isOnline || incoming.isOnline,
+        isCurrent = incoming.isCurrent || prev.isCurrent,
+        weight = weight,
+        name = prev.name.ifEmpty { incoming.name },
+        avatar = prev.avatar.ifEmpty { incoming.avatar },
+        profile = incoming.profile ?: prev.profile,
+    )
+}
+
+/**
+ * 把新拉取的见证者并入增量缓存：
+ * - 已有条目永不删除、首次出现顺序不变；
+ * - 同一钱包地址可以同时出现在多个 IP/节点上（每个 ip:port 独立一条）；
+ * - 地址从「无 IP 占位」升级为具体 ip:port 时迁移占位条目，避免重复/闪烁。
+ */
+private fun mergeStableWitnesses(
+    cache: LinkedHashMap<String, WitnessParticipant>,
+    incoming: List<WitnessParticipant>,
+): List<WitnessParticipant> {
+    val byAddrWithIp = cache.keys.filter { it.contains('|') }
+    for (p in incoming) {
+        if (p.address.isEmpty()) continue
+        val key = witnessKey(p.address, p.ip, p.port)
+        if (key != p.address && cache.containsKey(p.address)) {
+            // 无 IP 占位条目升级为具体 IP 条目。
+            val placeholder = cache.remove(p.address)
+            val upgraded = mergeWitnessParticipant(
+                placeholder,
+                p.copy(ip = p.ip.ifEmpty { placeholder?.ip ?: "" }),
+            )
+            cache[key] = mergeWitnessParticipant(cache[key], upgraded)
+            continue
+        }
+        if (key == p.address && (cache.containsKey(p.address) || byAddrWithIp.any { it.startsWith("${p.address}|") })) {
+            // 已有带 IP 的同地址条目时，不再新增裸地址占位。
+            val targetKey = if (cache.containsKey(p.address)) p.address
+                else cache.keys.first { it.startsWith("${p.address}|") }
+            cache[targetKey] = mergeWitnessParticipant(cache[targetKey], p)
+            continue
+        }
+        cache[key] = mergeWitnessParticipant(cache[key], p)
+    }
+    return cache.values.toList()
 }
 
 private data class TickRecord(
@@ -355,6 +426,7 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     var showRingDetail by remember { mutableStateOf<String?>(null) }
     var showData by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<String?>(null) }
+    var seedsRefreshKey by remember { mutableIntStateOf(0) }
 
     // 系统返回键与页内返回箭头保持同一层级语义：
     // 先退子页，再退纪元等二级页，最后才交给系统退出网络 tab。
@@ -371,7 +443,8 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
         }
     }
 
-    LaunchedEffect(running) {
+    LaunchedEffect(running, seedsRefreshKey) {
+        var lastServerWitness: WitnessData? = null
         while (running) {
             runCatching {
                 val obj = JSONObject(FwmcApi.getData())
@@ -381,7 +454,7 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
                 }
                 errorMsg = ""
                 myAddress = obj.optString("my_address")
-                witness = parseWitness(obj)
+                val localWitness = parseWitness(obj)
                 val baseSeeds = obj.optJSONArray("seeds")?.let { arr ->
                     (0 until arr.length()).map { i ->
                         val o = arr.getJSONObject(i)
@@ -399,52 +472,70 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
                         )
                     }
                 } ?: emptyList()
-                // 所有公网 IP 都可以成为 seed：把当前见证环里的公网成员并入种子列表，
-                // 让 zz 展示整个环的公网 IP，而不只是本地配置的单个种子。
-                val ring = witness.ringLockedMembers.ifEmpty { witness.ringActiveMembers }
-                val ringSeeds = ring
-                    .filter { it.port > 0 && isPublicHost(it.ip) }
-                    .map {
-                        SeedRow(
-                            address = "${it.ip}:${it.port}",
-                            ip = it.ip,
-                            port = it.port,
-                            protocol = "external",
-                            active = it.active,
-                            lastSeen = "ring",
-                            nodeId = it.nodeId,
-                        )
-                    }
-                val merged = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
-                seeds = merged
-                // 见证链从公网 seed 拉取全网逐 tick 链（本地节点视图不完整）。
-                // 优先用手机实际连接的公网 seed 作为同步源（即它的父节点），
-                // 这样显示的是该父服务器下的子见证链，而不是任意第一个 seed。
-                val connectedSeed = runCatching {
+                // 已连接成功的种子来源（用于判定是否已真正接入网络）。
+                val linkedSeedIps = runCatching {
                     val arr = JSONObject(FwmcApi.getConnections()).optJSONArray("peers")
-                        ?: return@runCatching null
+                        ?: return@runCatching emptyList<String>()
+                    val list = mutableListOf<String>()
                     for (i in 0 until arr.length()) {
                         val p = arr.getJSONObject(i)
                         val hasLink = p.optBoolean("connected", false) ||
                             p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
                         val ip = p.optString("ip")
-                        if (hasLink && ip.isNotEmpty()) return@runCatching ip
+                        if (hasLink && ip.isNotEmpty()) list.add(ip)
                     }
-                    null
-                }.getOrNull()
+                    list.sorted()
+                }.getOrDefault(emptyList())
+                // 连接成功后：把见证环中的公网节点全部并入种子服务器列表。
+                val ring = witness.ringLockedMembers.ifEmpty { witness.ringActiveMembers }
+                val ringSeeds = if (linkedSeedIps.isNotEmpty()) {
+                    ring
+                        .filter { it.port > 0 && isPublicHost(it.ip) }
+                        .map {
+                            SeedRow(
+                                address = "${it.ip}:${it.port}",
+                                ip = it.ip,
+                                port = it.port,
+                                protocol = "external",
+                                active = it.active,
+                                lastSeen = "ring",
+                                nodeId = it.nodeId,
+                            )
+                        }
+                } else emptyList()
+                val merged = (baseSeeds + ringSeeds).distinctBy { it.ip to it.port }
+                seeds = merged
+                // 见证链从公网 seed 拉取全网逐 tick 链（本地节点视图不完整）。
+                // 优先用手机实际连接的公网 seed 作为同步源（即它的父节点），
+                // 这样显示的是该父服务器下的子见证链，而不是任意第一个 seed。
+                // 固定使用上一次的父节点（只要仍在线），避免多连接时在多个 seed 间切换视图。
+                val connectedSeed = WitnessChainCache.preferredSeedBase
+                    ?.takeIf { it in linkedSeedIps }
+                    ?: linkedSeedIps.firstOrNull()
                 val seedBase = connectedSeed
                     ?: merged.firstOrNull { it.protocol == "external" && it.active }?.address
                     ?: merged.firstOrNull { it.protocol == "external" }?.address
+                if (seedBase != null) WitnessChainCache.preferredSeedBase = seedBase
                 // 见证链以服务器同步结果为准：从公网 seed 拉取 /api/data，
                 // 避免每台手机各自用本地视图导致两台手机见证链不一致。
+                // 父节点暂时请求失败时沿用上一次的服务器视图，不能退回本地视图造成闪烁。
+                // 本地发现的参与者（含本机/本地子见证环节点）增量并入，不覆盖服务器数据。
                 if (seedBase != null) {
                     val serverWitness = fetchServerWitness(seedBase)
-                    if (serverWitness != null) {
-                        // 见证链（含内网子链）完全以服务器同步结果为准：
-                        // 手机自己不在本地额外添加，父服务器会把已连接的内网
-                        // 子节点以权重 0 列入链中，保证同一父节点下的手机一致。
-                        witness = serverWitness.copy(tickRings = witness.tickRings)
+                    if (serverWitness != null) lastServerWitness = serverWitness
+                    val base = lastServerWitness
+                    witness = if (base != null) {
+                        val mergedParticipants = (base.participants + localWitness.participants)
+                            .distinctBy { witnessKey(it.address, it.ip, it.port) }
+                        base.copy(
+                            tickRings = localWitness.tickRings,
+                            participants = mergedParticipants,
+                        )
+                    } else {
+                        localWitness
                     }
+                } else {
+                    witness = localWitness
                 }
                 // 把本机公开资料推送到实际连接的公网父节点，父节点据此保存
                 // 子节点的 ip:port、地址与 profile（昵称/头像），供见证链/详情展示。
@@ -517,7 +608,12 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
             return
         }
         "seeds" -> {
-            SeedsScreen(seeds = seeds, balances = seedBalances, onBack = { section = null })
+            SeedsScreen(
+                seeds = seeds,
+                balances = seedBalances,
+                onBack = { section = null },
+                onChanged = { seedsRefreshKey++ },
+            )
             return
         }
         "chain" -> {
@@ -583,7 +679,12 @@ private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 /** 种子服务器独立页面（后续数量多，支持分页）。 */
 @Composable
-private fun SeedsScreen(seeds: List<SeedRow>, balances: Map<String, String>, onBack: () -> Unit) {
+private fun SeedsScreen(
+    seeds: List<SeedRow>,
+    balances: Map<String, String>,
+    onBack: () -> Unit,
+    onChanged: () -> Unit = {},
+) {
     val s = LocalAppStrings.current
     val pageSize = 20
     var page by remember { mutableIntStateOf(0) }
@@ -598,7 +699,7 @@ private fun SeedsScreen(seeds: List<SeedRow>, balances: Map<String, String>, onB
             .verticalScroll(rememberScrollState()),
     ) {
         SubPageHeader(s.peer.seedServer, onBack = onBack)
-        SeedsCard(pageItems, balances = balances, onChanged = { /* refreshed on next poll */ })
+        SeedsCard(pageItems, balances = balances, onChanged = onChanged)
         if (totalPages > 1) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1549,10 +1650,10 @@ private fun GenesisCard() {
             Divider()
             // 币量信息：按行纵向排列，长数字避免挤压换行错乱。
             listOf(
-                s.peer.totalSupply to "${whole(total)} ZZ",
-                s.peer.genesisIssuance to "${whole(genesisSupply)} ZZ",
-                s.peer.currentWitnessIssuance to "${whole(witnessIssued)} ZZ",
-                s.peer.remainingSupply to "${whole(remaining)} ZZ",
+                s.peer.totalSupply to "${whole(total)} zZ",
+                s.peer.genesisIssuance to "${whole(genesisSupply)} zZ",
+                s.peer.currentWitnessIssuance to "${whole(witnessIssued)} zZ",
+                s.peer.remainingSupply to "${whole(remaining)} zZ",
             ).forEach { (label, value) ->
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                     Text(label, fontSize = 12.sp, color = TextSecondary)
@@ -1598,7 +1699,7 @@ private fun GenesisCard() {
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             MonoText(
-                                text = "${formatWholeAmount(amountWhole)} ZZ",
+                                text = "${formatWholeAmount(amountWhole)} zZ",
                                 fontSize = 10,
                                 color = TextPrimary,
                             )
@@ -1905,49 +2006,48 @@ private fun WitnessChainScreen(
     var connPeers by remember { mutableStateOf(WitnessChainCache.connPeers) }
     var parentBase by remember { mutableStateOf(WitnessChainCache.parentBase) }
     var profiles by remember { mutableStateOf(WitnessChainCache.profiles) }
-
-    LaunchedEffect(Unit) {
-        val base = withContext(Dispatchers.IO) {
-            runCatching {
-                val arr = org.json.JSONObject(rs.zz.coin.FwmcApi.getConnections()).optJSONArray("peers")
-                var found: String? = null
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val p = arr.getJSONObject(i)
-                        val hasLink = p.optBoolean("connected", false) || p.optJSONObject("outbound") != null || p.optJSONObject("inbound") != null
-                        val ip = p.optString("ip")
-                        if (hasLink && ip.isNotEmpty()) { found = ip; break }
-                    }
-                }
-                found
-            }.getOrNull()
-        }
-        if (!base.isNullOrEmpty() && myAddress.isNotEmpty()) {
-            runCatching { ProfileSync.pushSelfProfile() }
-        }
+    var stableParticipants by remember {
+        mutableStateOf(WitnessChainCache.stableParticipants.values.toList())
     }
 
-    // 历史见证者（跨 epoch）+ 当前在线状态 + 本地连接对端（保证两台手机都能显示）
+    LaunchedEffect(myAddress) {
+        if (myAddress.isEmpty()) return@LaunchedEffect
+        runCatching { ProfileSync.pushSelfProfile() }
+    }
+
+    // 历史见证者（跨 epoch，只增不减）+ 当前在线状态 + 本地连接对端（保证两台手机都能显示）
     LaunchedEffect(Unit) {
         val addrs = withContext(Dispatchers.IO) {
-            runCatching {
-                val url = java.net.URL("http://127.0.0.1:20260/api/ledger/witnesses?limit=200")
-                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 3000
-                    readTimeout = 3000
-                }
-                try {
-                    val text = conn.inputStream.bufferedReader().readText()
-                    val arr = org.json.JSONObject(text).optJSONArray("witnesses")
-                    (0 until (arr?.length() ?: 0)).mapNotNull { i ->
-                        arr?.optJSONObject(i)?.optString("address")?.takeIf { it.isNotEmpty() }
+            val urls = mutableListOf("http://127.0.0.1:20260/api/ledger/witnesses?limit=500")
+            WitnessChainCache.preferredSeedBase?.takeIf { it.isNotEmpty() }?.let {
+                urls.add("http://$it/api/ledger/witnesses?limit=500")
+            }
+            val out = linkedSetOf<String>()
+            for (u in urls) {
+                runCatching {
+                    val conn = (java.net.URL(u).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 3000
+                        readTimeout = 3000
                     }
-                } finally { conn.disconnect() }
-            }.getOrDefault(emptyList())
+                    try {
+                        val text = conn.inputStream.bufferedReader().readText()
+                        val arr = org.json.JSONObject(text).optJSONArray("witnesses")
+                        for (i in 0 until (arr?.length() ?: 0)) {
+                            arr?.optJSONObject(i)?.optString("address")
+                                ?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                        }
+                    } finally { conn.disconnect() }
+                }
+            }
+            out.toList()
         }
-        if (addrs.isNotEmpty() && addrs != historyAddrs) {
-            historyAddrs = addrs
-            WitnessChainCache.historyAddrs = addrs
+        if (addrs.isNotEmpty()) {
+            // 增量合并，绝不用新结果覆盖掉旧历史（集合只增不减）。
+            val merged = (historyAddrs + addrs).distinct()
+            if (merged != historyAddrs) {
+                historyAddrs = merged
+                WitnessChainCache.historyAddrs = merged
+            }
         }
         val conn = withContext(Dispatchers.IO) {
             runCatching {
@@ -1994,31 +2094,37 @@ private fun WitnessChainScreen(
         }
     }
 
-    val infoByAddr = w.participants.associateBy { it.address }
-    // 见证链只显示服务器/本地见证数据中的参与者；连接列表只用于补充在线状态/地址，不得把普通节点当成见证参与者。
-    val allAddrs = (historyAddrs + w.participants.map { it.address }).distinct()
-    val allParticipants = allAddrs.map { addr ->
-        val base = infoByAddr[addr] ?: WitnessParticipant(address = addr)
-        val prof = profiles[addr]
-        val withProfile = when {
-            prof != null -> base.copy(
-                name = prof.displayName.ifEmpty { base.name },
-                avatar = prof.avatar.ifEmpty { base.avatar },
-                profile = prof,
-            )
-            else -> base
+    // 见证链只显示服务器/本地见证数据中的参与者；连接列表只用于补充在线状态/地址。
+    // 增量累积到 WitnessChainCache.stableParticipants：只增不减、顺序/分组稳定；
+    // 同一地址可同时出现在多个 IP 上（每个 ip:port 独立条目）。
+    LaunchedEffect(w.participants, connPeers, onlineAddrs, profiles) {
+        val incoming = mutableListOf<WitnessParticipant>()
+        for (p0 in w.participants) {
+            var p = p0
+            val prof = profiles[p.address]
+            if (prof != null) {
+                p = p.copy(
+                    name = prof.displayName.ifEmpty { p.name },
+                    avatar = prof.avatar.ifEmpty { p.avatar },
+                    profile = prof,
+                )
+            }
+            val fromConn = connPeers[p.address]
+            if (fromConn != null) {
+                p = p.copy(
+                    ip = p.ip.ifEmpty { fromConn.ip },
+                    port = if (p.port > 0) p.port else fromConn.port,
+                    isPublicIp = p.isPublicIp || fromConn.isPublicIp,
+                    isOnline = p.isOnline || fromConn.isOnline,
+                )
+            }
+            if (onlineAddrs.contains(p.address)) p = p.copy(isOnline = true)
+            incoming.add(p)
         }
-        val fromConn = connPeers[addr]
-        val merged = if (fromConn != null) {
-            withProfile.copy(
-                ip = withProfile.ip.ifEmpty { fromConn.ip },
-                port = if (withProfile.port > 0) withProfile.port else fromConn.port,
-                isPublicIp = withProfile.isPublicIp || fromConn.isPublicIp,
-                isOnline = withProfile.isOnline || fromConn.isOnline,
-            )
-        } else withProfile
-        if (onlineAddrs.contains(addr)) merged.copy(isOnline = true) else merged
+        val merged = mergeStableWitnesses(WitnessChainCache.stableParticipants, incoming)
+        if (merged != stableParticipants) stableParticipants = merged
     }
+    val allParticipants = stableParticipants
 
     // 按地址拉取币量与公开资料（昵称 + Base64 头像）：先显示缓存，刷新后只更新变化项。
     val participantAddrs = (allParticipants.map { it.address } + listOfNotNull(myAddress.takeIf { it.isNotEmpty() })).distinct()
@@ -2116,17 +2222,11 @@ private fun WitnessChainScreen(
 
                 if (privateOnes.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                        Text("└", fontSize = 12.sp, color = TextMuted)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.server.privateNet + " (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
-                    }
+                    Text(s.server.privateNet + " (${privateOnes.size})", fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Column(modifier = Modifier.padding(start = 16.dp)) {
-                        privateOnes.forEachIndexed { idx, p ->
-                            if (idx > 0) Divider()
-                            WitnessParticipantRow(p, balances[p.address], myAddress, s, onChat)
-                        }
+                    privateOnes.forEachIndexed { idx, p ->
+                        if (idx > 0) Divider()
+                        WitnessParticipantRow(p, balances[p.address], myAddress, s, onChat)
                     }
                 }
             }
@@ -2402,7 +2502,7 @@ private fun SeedGroupItem(group: SeedGroup, balance: String? = null, dimmed: Boo
         // 2. 余额
         if (balance != null) {
             Text(
-                text = "$balance ZZ",
+                text = "$balance zZ",
                 fontSize = 11.sp,
                 color = if (dimmed) TextSecondary else TextPrimary,
                 fontWeight = FontWeight.Medium,
@@ -2785,6 +2885,9 @@ private fun parseWitness(obj: JSONObject): WitnessData {
                 tickCount = o.optLong("tick_count", 0),
                 weight = o.optString("weight"),
                 isCurrent = o.optBoolean("is_current", false),
+                ip = o.optString("ip", ""),
+                port = o.optInt("port", 0),
+                isPublicIp = o.optBoolean("is_public_ip", false),
             )
         }.toList()
     } ?: obj.optJSONArray("witness_chain")?.let { arr ->
@@ -2797,39 +2900,75 @@ private fun parseWitness(obj: JSONObject): WitnessData {
                 tickCount = o.optLong("tick_count", 0),
                 weight = o.optString("weight"),
                 isCurrent = o.optBoolean("is_current", false),
+                ip = o.optString("ip", ""),
+                port = o.optInt("port", 0),
+                isPublicIp = o.optBoolean("is_public_ip", false),
             )
         }
     } ?: emptyList()
 
-    // 见证链参与者：合并 tickRecords / witness_chain / ring 成员信息
+    // 见证链参与者：合并 tickRecords / witness_chain / ring 成员信息。
+    // 同一地址可以同时出现在多个节点/多个 IP 上：ring 成员按 (node_id, ip, port)
+    // 全部保留，不能按地址合并成一个而丢失其它节点。
     val ringAll = members(ra?.optJSONArray("members")) + members(rl?.optJSONArray("members"))
-    val ipByAddr = ringAll.associate { it.nodeId to (it.ip to it.port) }
     val chainByAddr = chain.associateBy { it.address }
     val tickByAddr = tickRecords.associateBy { it.address }
+    val participants = mutableListOf<WitnessParticipant>()
+    val seenKeys = hashSetOf<String>()
+    val ringAddrSet = ringAll.map { it.nodeId }.filter { it.isNotEmpty() }.toSet()
+    for (m in ringAll) {
+        if (m.nodeId.isEmpty()) continue
+        val key = witnessKey(m.nodeId, m.ip, m.port)
+        if (!seenKeys.add(key)) continue
+        val tr = tickByAddr[m.nodeId]
+        val cr = chainByAddr[m.nodeId]
+        participants.add(
+            WitnessParticipant(
+                address = m.nodeId,
+                ip = m.ip,
+                port = m.port,
+                isPublicIp = isPublicHost(m.ip) || (cr?.isPublicIp == true),
+                tickCount = maxOf(tr?.tickCount ?: 0, cr?.tickCount ?: 0),
+                isFullTime = tr?.isFullTime ?: false,
+                isOnline = cr?.online ?: true,
+                isCurrent = cr?.isCurrent ?: true,
+                weight = cr?.weight ?: "",
+            )
+        )
+    }
+    val handledAddrs = ringAll.map { it.nodeId }.toSet()
     val allAddrs = linkedSetOf<String>().apply {
         addAll(tickByAddr.keys)
         addAll(chainByAddr.keys)
         addAll(ringAll.map { it.nodeId }.filter { it.isNotEmpty() })
     }
-    val ringAddrSet = ringAll.map { it.nodeId }.filter { it.isNotEmpty() }.toSet()
-    val participants = allAddrs.map { addr ->
+    for (addr in allAddrs) {
+        if (addr in handledAddrs) continue
         val tr = tickByAddr[addr]
         val cr = chainByAddr[addr]
-        val ipPort = ipByAddr[addr]
-        val ip = ipPort?.first ?: ""
+        val ip = cr?.ip ?: ""
+        val port = cr?.port ?: 0
+        val key = witnessKey(addr, ip, port)
+        if (!seenKeys.add(key)) continue
         val inRing = ringAddrSet.contains(addr)
-        WitnessParticipant(
-            address = addr,
-            ip = ip,
-            port = ipPort?.second ?: 0,
-            isPublicIp = isPublicHost(ip),
-            tickCount = tr?.tickCount ?: cr?.tickCount ?: 0,
-            isFullTime = tr?.isFullTime ?: false,
-            isOnline = cr?.online ?: inRing,
-            isCurrent = cr?.isCurrent ?: inRing,
-            weight = cr?.weight ?: "",
+        participants.add(
+            WitnessParticipant(
+                address = addr,
+                ip = ip,
+                port = port,
+                isPublicIp = isPublicHost(ip) || (cr?.isPublicIp == true),
+                tickCount = tr?.tickCount ?: cr?.tickCount ?: 0,
+                isFullTime = tr?.isFullTime ?: false,
+                isOnline = cr?.online ?: inRing,
+                isCurrent = cr?.isCurrent ?: inRing,
+                weight = cr?.weight ?: "",
+            )
         )
-    }.sortedWith(compareByDescending<WitnessParticipant> { it.isPublicIp }.thenByDescending { it.tickCount })
+    }
+    participants.sortWith(
+        compareByDescending<WitnessParticipant> { it.isPublicIp }
+            .thenByDescending { it.tickCount }
+    )
 
     return WitnessData(
         tickCount = obj.optLong("tick_count", 0),

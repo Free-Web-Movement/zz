@@ -161,6 +161,13 @@ object FwmcApi {
     suspend fun deleteSeed(ip: String, port: Int): String =
         io { apiDeleteSeed(ip, port) }
 
+    /**
+     * 清除钱包与 profile 之外的全部本地数据（链数据、种子、聊天、联系人等）。
+     * 调用前须停止节点；清除后种子为空、无网络连接。
+     */
+    suspend fun clearAllExceptWalletAndProfile(): String =
+        io { apiClearAllExceptWalletAndProfile() }
+
     /** Upload the local avatar image (JPEG/PNG bytes). */
     suspend fun setAvatar(image: ByteArray): String =
         io { apiSetAvatar(image) }
@@ -197,6 +204,22 @@ object FwmcApi {
     /** Create a wallet (random keypair); language = bip39 wordlist (english/chinese_simplified/...). Returns mnemonic for backup. */
     suspend fun createWallet(name: String, language: String = "english"): String =
         io { apiCreateWallet(name, language) }
+
+    /** Restore/import a wallet from a BIP39 mnemonic phrase. */
+    suspend fun importWallet(name: String, language: String, phrase: String): String =
+        io { apiImportWallet(name, language, phrase) }
+
+    /** Export a wallet's BIP39 mnemonic phrase (password required if set). */
+    suspend fun exportWalletMnemonic(name: String, password: String = ""): String =
+        io { apiExportWalletMnemonic(name, password) }
+
+    /** Save the mnemonic backup file into users/<address>/mnemonic.txt. */
+    suspend fun saveWalletMnemonic(name: String): String =
+        io { apiSaveWalletMnemonic(name) }
+
+    /** Delete the locally stored mnemonic (wallet keeps working with its keys). */
+    suspend fun deleteWalletMnemonic(name: String): String =
+        io { apiDeleteWalletMnemonic(name) }
 
     /** Check whether a TCP port is free on 0.0.0.0. */
     suspend fun checkPort(port: Int): String = io { apiCheckPort(port) }
@@ -249,6 +272,7 @@ object FwmcApi {
     private external fun apiSetLang(code: String): String
     private external fun apiAddSeed(ip: String, port: Int): String
     private external fun apiDeleteSeed(ip: String, port: Int): String
+    private external fun apiClearAllExceptWalletAndProfile(): String
     private external fun apiSetAvatar(image: ByteArray): String
     private external fun apiSetAvatarFor(address: String, image: ByteArray): String
     private external fun apiQrMatrix(data: String): String
@@ -263,6 +287,10 @@ object FwmcApi {
     private external fun apiChangePassword(id: String, oldPw: String, newPw: String): String
     private external fun apiListWallets(): String
     private external fun apiCreateWallet(name: String, language: String): String
+    private external fun apiImportWallet(name: String, language: String, phrase: String): String
+    private external fun apiExportWalletMnemonic(name: String, password: String): String
+    private external fun apiSaveWalletMnemonic(name: String): String
+    private external fun apiDeleteWalletMnemonic(name: String): String
     private external fun apiCheckPort(port: Int): String
     private external fun apiDeleteWallet(name: String): String
     private external fun apiBindWallet(name: String): String

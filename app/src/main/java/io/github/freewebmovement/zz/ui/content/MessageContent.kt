@@ -40,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -315,7 +316,22 @@ fun MessageContent(initialChat: Pair<String, String>? = null) {
 // ============================================================
 
 private object SessionListCache {
+    private var owner: String = ""
     var sessions: List<SessionItem> = emptyList()
+        private set
+
+    fun get(ownerKey: String): List<SessionItem> {
+        if (owner != ownerKey) {
+            owner = ownerKey
+            sessions = emptyList()
+        }
+        return sessions
+    }
+
+    fun put(ownerKey: String, value: List<SessionItem>) {
+        owner = ownerKey
+        sessions = value
+    }
 }
 
 @Composable
@@ -323,7 +339,8 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
-    var sessions by remember { mutableStateOf(SessionListCache.sessions) }
+    val sessionKey = "${FwmcSession.current?.first ?: ""}|${node.address}"
+    var sessions by remember(sessionKey) { mutableStateOf(SessionListCache.get(sessionKey)) }
 
     suspend fun loadSessions() {
         val rawContacts = parseContacts(FwmcApi.getContacts())
@@ -349,7 +366,7 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
         val localSessions = mergeSessions(contactsWithCache, convs, s.contacts.noNickname, online, cachedProfiles)
         if (localSessions != sessions) {
             sessions = localSessions
-            SessionListCache.sessions = localSessions
+            SessionListCache.put(sessionKey, localSessions)
         }
         if (allAddrs.isEmpty()) return
         val profileMap = coroutineScope {
@@ -372,12 +389,12 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
             val updatedSessions = mergeSessions(contacts, convs, s.contacts.noNickname, online, profileMap)
             if (sessions != updatedSessions) {
                 sessions = updatedSessions
-                SessionListCache.sessions = updatedSessions
+                SessionListCache.put(sessionKey, updatedSessions)
             }
         }
     }
 
-    LaunchedEffect(running) {
+    LaunchedEffect(running, sessionKey) {
         if (!running) return@LaunchedEffect
         loadSessions()
         while (true) {
@@ -564,7 +581,7 @@ private fun SessionRow(s: SessionItem, onClick: () -> Unit) {
             )
             val previewParsed = parseSpecialContent(s.preview)
             val previewText = when (previewParsed?.first) {
-                "transfer" -> "[${str.message.transfer}] ${io.github.freewebmovement.zz.ui.common.formatRawAmount(previewParsed.second)} ZZ"
+                "transfer" -> "[${str.message.transfer}] ${io.github.freewebmovement.zz.ui.common.formatRawAmount(previewParsed.second)} zZ"
                 "red_envelope" -> "[${str.message.redEnvelope}]"
                 else -> s.preview
             }
@@ -721,29 +738,40 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
     actionKind?.let { kind ->
         AlertDialog(
             onDismissRequest = { if (!sendingGift) actionKind = null },
-            title = { Text(if (kind == "red_envelope") s.message.redEnvelopeTitle else s.message.transferTitle) },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.fillMaxWidth(),
+            title = null,
             text = {
                 Column {
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
-                        label = { Text(s.message.amount) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        label = { Text(s.message.noteOptional) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
+                            placeholder = { Text(s.message.amount, maxLines = 1, fontSize = 14.sp) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            placeholder = { Text(s.message.noteOptional, maxLines = 1, fontSize = 14.sp) },
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        )
+                    }
                     if (giftError.isNotEmpty()) {
                         Text(
                             text = giftError,
                             color = errorColor,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 6.dp),
+                            modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                 }
@@ -945,41 +973,58 @@ private fun Bubble(msg: ChatMsg) {
                 val amount = runCatching {
                     io.github.freewebmovement.zz.ui.common.formatRawAmount(msg.amountRaw)
                 }.getOrDefault("0")
-                Column(
+                val statusText = if (msg.isSent) {
+                    if (isRed) str.message.redEnvelopeSent else str.message.transferSent
+                } else {
+                    if (isRed) str.message.redEnvelopeReceived else str.message.transferReceived
+                }
+                var showNote by remember(msg.timestamp, msg.content) { mutableStateOf(false) }
+                if (showNote && msg.note.isNotBlank()) {
+                    AlertDialog(
+                        onDismissRequest = { showNote = false },
+                        title = { Text(str.message.noteLabel) },
+                        text = { Text(msg.note) },
+                        confirmButton = {
+                            TextButton(onClick = { showNote = false }) { Text(str.common.confirm) }
+                        },
+                    )
+                }
+                Row(
                     modifier = Modifier
-                        .widthIn(max = 272.dp)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .widthIn(min = 220.dp, max = 320.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (isRed) str.message.redEnvelope else str.message.transfer,
-                        fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.9f),
-                    )
-                    Text(
-                        text = "$amount ZZ",
-                        fontSize = 22.sp,
+                        text = "$amount zZ",
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
-                        modifier = Modifier.padding(top = 2.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        modifier = Modifier.weight(1f),
                     )
-                    if (msg.note.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (msg.note.isNotBlank()) {
+                            TextButton(
+                                onClick = { showNote = true },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp),
+                            ) {
+                                Text(
+                                    text = str.message.noteLabel,
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.95f),
+                                )
+                            }
+                        }
                         Text(
-                            text = msg.note,
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.padding(top = 4.dp),
+                            text = statusText,
+                            fontSize = 10.sp,
+                            color = Color.White.copy(alpha = 0.8f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
                         )
                     }
-                    Text(
-                        text = if (msg.isSent) {
-                            if (isRed) str.message.redEnvelopeSent else str.message.transferSent
-                        } else {
-                            if (isRed) str.message.redEnvelopeReceived else str.message.transferReceived
-                        },
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.8f),
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
             } else {
                 Text(

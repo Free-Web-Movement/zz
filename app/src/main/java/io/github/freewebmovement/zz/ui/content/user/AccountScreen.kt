@@ -25,6 +25,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -71,6 +73,19 @@ private data class AcctRow(
     val avatarUri: android.net.Uri? = null,
 )
 
+private val ACCOUNT_MNEMONIC_LANGUAGES = listOf(
+    "english" to "English 英语",
+    "chinese_simplified" to "简体中文",
+    "chinese_traditional" to "繁體中文",
+    "japanese" to "日本語",
+    "korean" to "한국어",
+    "spanish" to "Español",
+    "french" to "Français",
+    "italian" to "Italiano",
+    "czech" to "Čeština",
+    "portuguese" to "Português",
+)
+
 /**
  * 帐号管理：当前帐号标识 / 添加 / 删除 / 修复（重新验证密码）。
  * 帐号为本地临时数字 ID；删除帐号不影响任何钱包。
@@ -85,6 +100,7 @@ fun AccountScreen(
     var accounts by remember { mutableStateOf<List<AcctRow>>(emptyList()) }
     var refresh by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
+    var showRestore by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AcctRow?>(null) }
     var pwProtectTarget by remember { mutableStateOf<AcctRow?>(null) }
     // id to mode: switch | repair
@@ -124,6 +140,8 @@ fun AccountScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.common.back)
             }
             Text(s.account.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, modifier = Modifier.weight(1f))
+            Text(s.account.restoreAccount, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp,
+                modifier = Modifier.clickable { showRestore = true }.padding(end = 10.dp))
             Text("+ " + s.account.addAccount, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
                 modifier = Modifier.clickable { showAdd = true })
         }
@@ -238,6 +256,22 @@ fun AccountScreen(
         AddAccountDialog(onDismiss = { showAdd = false }, onAdded = { showAdd = false; refresh++ })
     }
 
+    if (showRestore) {
+        RestoreAccountDialog(
+            onDismiss = { showRestore = false },
+            onRestored = { name ->
+                showRestore = false
+                scope.launch {
+                    runCatching { FwmcApi.bindWallet(name) }
+                    val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                    io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
+                    FwmcSession.refresh()
+                    refresh++
+                }
+            },
+        )
+    }
+
     deleteTarget?.let { a ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -273,11 +307,89 @@ fun AccountScreen(
             val r = runCatching { JSONObject(FwmcApi.login(a.id, pw)) }.getOrDefault(JSONObject())
             authTarget = null
             if (r.optBoolean("success")) {
+                if (mode == "switch") {
+                    val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                    io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
+                }
                 FwmcSession.refresh()
             }
             r.optBoolean("success")
         }
     }
+}
+
+@Composable
+private fun RestoreAccountDialog(onDismiss: () -> Unit, onRestored: (String) -> Unit) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var lang by remember { mutableStateOf(ACCOUNT_MNEMONIC_LANGUAGES[0]) }
+    var langMenu by remember { mutableStateOf(false) }
+    var phrase by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.account.restoreAccount) },
+        text = {
+            Column {
+                Text(s.wallets.restoreHint, fontSize = 12.sp, color = TextSecondary)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(s.wallets.walletName) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                Box(modifier = Modifier.padding(top = 10.dp)) {
+                    OutlinedTextField(
+                        value = lang.second,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(s.wallets.mnemonicLang) },
+                        trailingIcon = { TextButton(onClick = { langMenu = !langMenu }) { Text(if (langMenu) "▲" else "▼") } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                        ACCOUNT_MNEMONIC_LANGUAGES.forEach { l ->
+                            DropdownMenuItem(
+                                text = { Text(l.second) },
+                                onClick = { lang = l; langMenu = false },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = phrase,
+                    onValueChange = { phrase = it },
+                    label = { Text(s.wallets.mnemonicPhrase) },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    scope.launch {
+                        val walletName = name.trim().ifEmpty { "restored_wallet" }
+                        val r = runCatching { JSONObject(FwmcApi.importWallet(walletName, lang.first, phrase)) }
+                            .getOrDefault(JSONObject())
+                        if (r.optBoolean("success")) {
+                            onRestored(r.optString("name").ifEmpty { walletName })
+                        } else {
+                            err = r.optString("error", s.wallets.restoreFailed)
+                        }
+                    }
+                },
+                enabled = phrase.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) { Text(s.wallets.restoreButton) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.wallets.cancel) } },
+    )
 }
 
 @Composable

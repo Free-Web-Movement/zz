@@ -188,7 +188,7 @@ fun NodeInfoScreen(onBack: () -> Unit = {}) {
 
         SectionCard(title = s.nodeInfo.balance) {
             Text(
-                "${formatAmount(balance)} ZZ",
+                "${formatAmount(balance)} zZ",
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,

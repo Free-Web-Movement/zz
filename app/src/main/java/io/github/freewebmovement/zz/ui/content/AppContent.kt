@@ -402,7 +402,7 @@ private fun HistorySection(running: Boolean, myAddress: String, refreshKey: Int)
                         }
                     }
                     Text(
-                        text = "${if (positive) "+" else "-"}${formatRawAmount(delta.abs())} ZZ",
+                        text = "${if (positive) "+" else "-"}${formatRawAmount(delta.abs())} zZ",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (positive) IncomeGreen else Color(0xFFE64340),

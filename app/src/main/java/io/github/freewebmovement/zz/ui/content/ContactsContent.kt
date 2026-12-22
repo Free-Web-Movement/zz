@@ -62,7 +62,8 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun ContactsContent() {
-    var selectedChat by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val sessionKey = "${FwmcSession.current?.first ?: ""}|${rememberFwmcNodeSnapshot().address}"
+    var selectedChat by remember(sessionKey) { mutableStateOf<Pair<String, String>?>(null) }
     if (selectedChat != null) {
         ChatScreen(
             contact = selectedChat!!.first,
@@ -79,16 +80,17 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
+    val sessionKey = "${FwmcSession.current?.first ?: ""}|${node.address}"
     val scope = rememberCoroutineScope()
-    var contacts by remember { mutableStateOf<List<ContactRow>>(emptyList()) }
-    var onlineAddrs by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var contacts by remember(sessionKey) { mutableStateOf<List<ContactRow>>(emptyList()) }
+    var onlineAddrs by remember(sessionKey) { mutableStateOf<Set<String>>(emptySet()) }
+    var balances by remember(sessionKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ContactRow?>(null) }
     var detailsTarget by remember { mutableStateOf<ContactRow?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
 
-    androidx.compose.runtime.LaunchedEffect(running, refresh) {
+    androidx.compose.runtime.LaunchedEffect(running, refresh, sessionKey) {
         if (!running) return@LaunchedEffect
         while (true) {
             val rawContacts = parseContacts(FwmcApi.getContacts())

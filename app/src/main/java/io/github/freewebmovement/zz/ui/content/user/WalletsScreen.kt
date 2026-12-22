@@ -90,7 +90,11 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
     var wallets by remember { mutableStateOf<List<WalletRow>>(emptyList()) }
     var balances by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showCreate by remember { mutableStateOf(false) }
+    var showRestore by remember { mutableStateOf(false) }
+    var exportTarget by remember { mutableStateOf<WalletRow?>(null) }
+    var exportedMnemonic by remember { mutableStateOf<Pair<String, String>?>(null) }
     var deleteTarget by remember { mutableStateOf<WalletRow?>(null) }
+    var deleteMnemonicTarget by remember { mutableStateOf<WalletRow?>(null) }
     var bindTarget by remember { mutableStateOf<WalletRow?>(null) }
     var bindPasswordTarget by remember { mutableStateOf<WalletRow?>(null) }
     var mnemonicBackup by remember { mutableStateOf<Pair<String, String>?>(null) } // name to words
@@ -146,8 +150,18 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.common.back)
             }
             Text(s.wallets.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, modifier = Modifier.weight(1f))
+            Text(s.wallets.restoreWallet, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                modifier = Modifier.clickable { showRestore = true }.padding(end = 10.dp))
             Text("+ " + s.wallets.createWallet, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
                 modifier = Modifier.clickable { showCreate = true })
+        }
+        if (balances.values.any { (it.toDoubleOrNull() ?: 0.0) > 10000.0 }) {
+            Text(
+                text = s.wallets.securityReminder,
+                color = TextPrimary,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
         if (wallets.isEmpty()) {
             EmptyHint(s.wallets.noneTitle)
@@ -198,13 +212,17 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                                 )
                             }
                             Text(
-                                "${balances[w.address] ?: "0"} ZZ",
+                                "${balances[w.address] ?: "0"} zZ",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                             Row(modifier = Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                Text(s.wallets.exportMnemonic, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                    modifier = Modifier.clickable { exportTarget = w })
+                                Text(s.wallets.deleteMnemonic, color = Color(0xFFE64340), fontSize = 13.sp,
+                                    modifier = Modifier.clickable { deleteMnemonicTarget = w })
                                 if (!w.bound) {
                                     Text(s.wallets.setBinding, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
                                         modifier = Modifier.clickable { bindTarget = w })
@@ -232,9 +250,86 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
         )
     }
 
+    // ---- 恢复钱包对话框 ----
+    if (showRestore) {
+        RestoreWalletDialog(
+            onDismiss = { showRestore = false },
+            onRestored = { name ->
+                showRestore = false
+                scope.launch {
+                    runCatching { FwmcApi.bindWallet(name) }
+                    val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                    io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
+                    refresh++
+                }
+            },
+        )
+    }
+
+    // ---- 导出助记词 ----
+    exportTarget?.let { w ->
+        ExportWalletDialog(
+            wallet = w,
+            onDismiss = { exportTarget = null },
+            onExported = { phrase ->
+                exportedMnemonic = w.name to phrase
+                exportTarget = null
+            },
+        )
+    }
+    exportedMnemonic?.let { (name, phrase) ->
+        ExportMnemonicResultDialog(name = name, phrase = phrase, onDismiss = { exportedMnemonic = null })
+    }
+
     // ---- 助记词抄写确认页 ----
     mnemonicBackup?.let { (name, words) ->
         MnemonicConfirmDialog(name = name, words = words, onDone = { mnemonicBackup = null })
+    }
+
+    // ---- 删除助记词确认（强提醒 + 勾选确认）----
+    deleteMnemonicTarget?.let { w ->
+        var ack by remember(w) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { deleteMnemonicTarget = null },
+            title = { Text(s.wallets.deleteMnemonic, color = MaterialTheme.colorScheme.error) },
+            text = {
+                Column {
+                    Text(
+                        s.wallets.deleteMnemonicConfirm.format(w.name),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .clickable { ack = !ack },
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = ack, onCheckedChange = { ack = it })
+                        Text(s.wallets.deleteMnemonicAck, fontSize = 12.sp, color = TextPrimary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = ack,
+                    onClick = {
+                        val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
+                        scope.launch {
+                            val r = runCatching { JSONObject(FwmcApi.deleteWalletMnemonic(w.name)) }
+                                .getOrDefault(JSONObject())
+                            val msg = if (r.optBoolean("success")) s.wallets.mnemonicDeleted
+                            else r.optString("error", s.wallets.deleteMnemonicFailed)
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            deleteMnemonicTarget = null
+                            refresh++
+                        }
+                    },
+                ) { Text(s.wallets.deleteMnemonic, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteMnemonicTarget = null }) { Text(s.wallets.cancel) } },
+        )
     }
 
     // ---- 删除确认 ----
@@ -267,9 +362,7 @@ fun WalletsScreen(onBack: () -> Unit = {}) {
                         scope.launch {
                             runCatching { FwmcApi.bindWallet(w.name) }
                             val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
-                            io.github.freewebmovement.android.noui.FwmcService.stop(ctx)
-                            kotlinx.coroutines.delay(500)
-                            io.github.freewebmovement.android.noui.FwmcService.start(ctx)
+                            io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
                             bindTarget = null; refresh++
                         }
                     }
@@ -324,9 +417,7 @@ private fun BindPasswordDialog(
                             .getOrDefault(JSONObject())
                         if (r.optBoolean("success")) {
                             val ctx = io.github.freewebmovement.android.noui.MyApp.getContext()
-                            io.github.freewebmovement.android.noui.FwmcService.stop(ctx)
-                            kotlinx.coroutines.delay(500)
-                            io.github.freewebmovement.android.noui.FwmcService.start(ctx)
+                            io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
                             onBound()
                         } else {
                             err = r.optString("error", s.wallets.bindPasswordTitle)
@@ -401,6 +492,151 @@ private fun CreateWalletDialog(onDismiss: () -> Unit, onCreated: (String, String
             ) { Text(s.wallets.generateMnemonic) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(s.wallets.cancel) } },
+    )
+}
+
+@Composable
+private fun RestoreWalletDialog(onDismiss: () -> Unit, onRestored: (String) -> Unit) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var lang by remember { mutableStateOf(MNEMONIC_LANGUAGES[0]) }
+    var langMenu by remember { mutableStateOf(false) }
+    var phrase by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.wallets.restoreTitle) },
+        text = {
+            Column {
+                Text(s.wallets.restoreHint, fontSize = 12.sp, color = TextSecondary)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(s.wallets.walletName) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                Box(modifier = Modifier.padding(top = 10.dp)) {
+                    OutlinedTextField(
+                        value = lang.second,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(s.wallets.mnemonicLang) },
+                        trailingIcon = { TextButton(onClick = { langMenu = !langMenu }) { Text(if (langMenu) "▲" else "▼") } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                        MNEMONIC_LANGUAGES.forEach { l ->
+                            DropdownMenuItem(
+                                text = { Text(l.second) },
+                                onClick = { lang = l; langMenu = false },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = phrase,
+                    onValueChange = { phrase = it },
+                    label = { Text(s.wallets.mnemonicPhrase) },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    scope.launch {
+                        val r = runCatching { JSONObject(FwmcApi.importWallet(name.trim(), lang.first, phrase)) }
+                            .getOrDefault(JSONObject())
+                        if (r.optBoolean("success")) {
+                            onRestored(r.optString("name").ifEmpty { name.trim() })
+                        } else {
+                            err = r.optString("error", s.wallets.restoreFailed)
+                        }
+                    }
+                },
+                enabled = name.isNotBlank() && phrase.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) { Text(s.wallets.restoreButton) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.wallets.cancel) } },
+    )
+}
+
+@Composable
+private fun ExportWalletDialog(
+    wallet: WalletRow,
+    onDismiss: () -> Unit,
+    onExported: (String) -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(wallet) {
+        busy = true
+        val r = runCatching { JSONObject(FwmcApi.exportWalletMnemonic(wallet.name)) }
+            .getOrDefault(JSONObject())
+        busy = false
+        if (r.optBoolean("success")) {
+            onExported(r.optString("mnemonic"))
+        } else {
+            err = r.optString("error", s.wallets.exportFailed)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(s.wallets.exportMnemonicTitle) },
+        text = {
+            Column {
+                Text(wallet.name, fontSize = 13.sp, color = TextSecondary)
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text(s.wallets.done) }
+        },
+    )
+}
+
+@Composable
+private fun ExportMnemonicResultDialog(name: String, phrase: String, onDismiss: () -> Unit) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.wallets.backupNote.format(name)) },
+        text = {
+            SelectionContainer {
+                Text(phrase, fontSize = 14.sp, color = TextPrimary)
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = {
+                    scope.launch {
+                        val r = runCatching { JSONObject(FwmcApi.saveWalletMnemonic(name)) }
+                            .getOrDefault(JSONObject())
+                        val msg = if (r.optBoolean("success")) s.wallets.mnemonicSaved
+                        else r.optString("error", s.wallets.saveFailed)
+                        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text(s.wallets.saveMnemonic) }
+                TextButton(onClick = {
+                    clip.setText(androidx.compose.ui.text.AnnotatedString(phrase))
+                    android.widget.Toast.makeText(ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text(s.common.copy) }
+                TextButton(onClick = onDismiss) { Text(s.wallets.done) }
+            }
+        },
     )
 }
 
