@@ -317,6 +317,16 @@ object ProfileSync {
         }
     }
 
+    /** 清空公共资料缓存（内存 + 磁盘），仅用于清空公共数据库时调用。 */
+    fun clearCache() {
+        cache.clear()
+        lastPushFingerprint = ""
+        lastPushAt = 0L
+        cachedSelfAddress = ""
+        cachedSelfAddressAt = 0L
+        cacheDir?.listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
     private fun postJson(url: String, body: ByteArray) {
         var conn: HttpURLConnection? = null
         try {

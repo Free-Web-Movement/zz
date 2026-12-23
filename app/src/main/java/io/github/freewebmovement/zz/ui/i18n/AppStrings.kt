@@ -91,6 +91,8 @@ data class LedgerStrings(
     val jumpToEpoch: String,
     val jump: String,
     val epochNotFound: String,
+    val status: String,
+    val endTime: String,
 )
 
 /** 通用文本 */
@@ -828,6 +830,9 @@ data class PeerStrings(
     val countUnit: String,
     val notConnected: String,
     val deleteSeedConfirm: String,
+    val clearPublicData: String,
+    val clearPublicDataConfirm: String,
+    val clearPublicDataAck: String,
     val genesisCard: String,
     val genesisDevRatio: String,
     val initialAllocation: String,

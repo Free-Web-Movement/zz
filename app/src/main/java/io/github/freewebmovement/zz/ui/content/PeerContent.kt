@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,6 +60,7 @@ import io.github.freewebmovement.zz.ui.common.EmptyHint
 import io.github.freewebmovement.zz.ui.common.InfoGrid
 import io.github.freewebmovement.zz.ui.common.MonoText
 import io.github.freewebmovement.zz.ui.common.SectionCard
+import io.github.freewebmovement.zz.ui.common.SectionLabel
 import io.github.freewebmovement.zz.ui.common.StatusText
 import io.github.freewebmovement.zz.ui.common.formatRawAmount
 import io.github.freewebmovement.zz.ui.common.rawBalanceFromJson
@@ -410,6 +412,7 @@ private suspend fun fetchTickChain(baseUrl: String, epoch: Long): List<TickChain
 @Composable
 fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     val s = LocalAppStrings.current
+    val ctx = LocalContext.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
 
@@ -427,6 +430,7 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     var showData by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<String?>(null) }
     var seedsRefreshKey by remember { mutableIntStateOf(0) }
+    var showClearDialog by remember { mutableStateOf(false) }
 
     // 系统返回键与页内返回箭头保持同一层级语义：
     // 先退子页，再退纪元等二级页，最后才交给系统退出网络 tab。
@@ -594,19 +598,6 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
     }
 
     when (section) {
-        "epoch" -> {
-            Column(modifier = Modifier.fillMaxSize().background(io.github.freewebmovement.zz.ui.theme.WxBg).verticalScroll(rememberScrollState())) {
-                SubPageHeader(s.peer.epoch, onBack = { section = null })
-                EpochCard(
-                    witness,
-                    onOpenChain = { showChain = true },
-                    onOpenTickList = { showTickList = true },
-                    onOpenRingMembers = { which -> showRingDetail = which },
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-            return
-        }
         "seeds" -> {
             SeedsScreen(
                 seeds = seeds,
@@ -641,18 +632,77 @@ fun PeerContent(onOpenChat: (String, String) -> Unit = { _, _ -> }) {
             errorMsg.isNotEmpty() -> SectionCard { Text(errorMsg, color = MaterialTheme.colorScheme.error) }
         }
 
-        PeerMenuRow(title = s.peer.epoch, subtitle = s.peer.epochInfo.format(witness.epoch), onClick = { section = "epoch" })
+        // 纪元内部内容直接放在网络首屏，独立成组，便于浏览进度/见证环/Tick 链
+        SectionLabel(s.peer.epoch)
+        EpochCard(
+            w = witness,
+            onOpenChain = { showChain = true },
+            onOpenTickList = { showTickList = true },
+            onOpenRingMembers = { which -> showRingDetail = which },
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         PeerMenuRow(title = s.peer.seedServer, subtitle = "${seeds.size}", onClick = { section = "seeds" })
         PeerMenuRow(title = s.peer.blockChain, subtitle = "", onClick = { section = "chain" })
         PeerMenuRow(title = s.ledger.transactions, subtitle = "", onClick = { showData = true })
+        Spacer(modifier = Modifier.height(8.dp))
+        PeerMenuRow(
+            title = s.peer.clearPublicData,
+            subtitle = "",
+            danger = true,
+            onClick = { showClearDialog = true },
+        )
         Spacer(modifier = Modifier.height(12.dp))
+    }
+
+    if (showClearDialog) {
+        var ack by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text(s.peer.clearPublicData) },
+            text = {
+                Column {
+                    Text(s.peer.clearPublicDataConfirm, fontSize = 13.sp, color = TextSecondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 10.dp),
+                    ) {
+                        Checkbox(checked = ack, onCheckedChange = { ack = it })
+                        Text(s.peer.clearPublicDataAck, fontSize = 12.sp, color = TextPrimary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = ack,
+                    onClick = {
+                        showClearDialog = false
+                        io.github.freewebmovement.android.noui.FwmcService.clear(ctx)
+                        android.widget.Toast.makeText(
+                            ctx,
+                            s.server.clearNetworkDataSuccess,
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    },
+                ) {
+                    Text(s.common.delete, color = if (ack) MaterialTheme.colorScheme.error else TextSecondary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text(s.common.cancel) }
+            },
+        )
     }
 }
 
 private data class DataEntry(val index: Int, val label: String, val icon: Int)
 
 @Composable
-private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun PeerMenuRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -662,7 +712,12 @@ private fun PeerMenuRow(title: String, subtitle: String, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+            Text(
+                title,
+                fontSize = 15.sp,
+                color = if (danger) MaterialTheme.colorScheme.error else TextPrimary,
+                fontWeight = FontWeight.Medium,
+            )
             if (subtitle.isNotEmpty()) {
                 Text(
                     subtitle,

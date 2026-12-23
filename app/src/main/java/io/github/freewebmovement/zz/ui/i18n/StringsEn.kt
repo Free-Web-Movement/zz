@@ -768,6 +768,9 @@ val StringsEn = AppStrings(
         countUnit = "units",
         notConnected = "Not connected",
         deleteSeedConfirm = "Delete %s:%d?",
+        clearPublicData = "Clear public databases",
+        clearPublicDataConfirm = "⚠ This will clear all public databases:\n\n• Delete all seed servers and network connections\n• Delete blockchain, transactions, balances, witnesses and epoch data\n• Delete non-local wallet/user profile cache, chats and contacts\n\nLocal wallets and this device's profile will be kept.\n\nClear now?",
+        clearPublicDataAck = "I understand this is irreversible; local wallets and profile will be kept",
         genesisCard = "Genesis",
         genesisDevRatio = "%s (developer)",
         initialAllocation = "Initial allocation",
@@ -858,5 +861,7 @@ val StringsEn = AppStrings(
         jumpToEpoch = "Jump to epoch",
         jump = "Go",
         epochNotFound = "Epoch not found",
+        status = "Status",
+        endTime = "End time",
     ),
 )

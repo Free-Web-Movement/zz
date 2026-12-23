@@ -769,6 +769,9 @@ val StringsZh = AppStrings(
         countUnit = "个",
         notConnected = "未连接",
         deleteSeedConfirm = "确定删除 %s:%d ？",
+        clearPublicData = "清空公共数据库",
+        clearPublicDataConfirm = "⚠ 此操作会清空全部公共数据库：\n\n• 删除所有种子服务器与网络连接\n• 删除区块链、交易、余额、见证与纪元数据\n• 删除非本地钱包/用户资料缓存、聊天与联系人\n\n本地钱包与本机 profile 会保留。\n确定清空吗？",
+        clearPublicDataAck = "我已了解此操作不可撤销，本地钱包与 profile 会保留",
         genesisCard = "创世纪",
         genesisDevRatio = "%s（开发者）",
         initialAllocation = "初始分配",
@@ -859,5 +862,7 @@ val StringsZh = AppStrings(
         jumpToEpoch = "输入 epoch 跳转",
         jump = "跳转",
         epochNotFound = "未找到该 epoch",
+        status = "状态",
+        endTime = "结束时间",
     ),
 )

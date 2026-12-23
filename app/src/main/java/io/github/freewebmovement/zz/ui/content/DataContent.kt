@@ -47,6 +47,9 @@ import io.github.freewebmovement.zz.ui.theme.TextMuted
 import io.github.freewebmovement.zz.ui.theme.TextPrimary
 import io.github.freewebmovement.zz.ui.theme.TextSecondary
 import io.github.freewebmovement.zz.ui.theme.WxBg
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -66,6 +69,16 @@ private fun JSONObject.num(key: String): Long = optLong(key, 0)
 
 private fun ok(raw: String): JSONObject? =
     runCatching { JSONObject(raw) }.getOrNull()?.takeIf { it.optBoolean("success", false) }
+
+private const val LEDGER_REFRESH_INTERVAL_MS = 8_000L
+
+/** 账本由 P2P 定期同步，界面持续轮询以立刻呈现服务器最新的 epoch / 区块 / 交易。 */
+private suspend fun refreshLedger(load: suspend () -> Unit) {
+    while (currentCoroutineContext().isActive) {
+        load()
+        delay(LEDGER_REFRESH_INTERVAL_MS)
+    }
+}
 
 /**
  * 数据页：直接浏览本节点账本（概览 / 交易 / 纪元 / 区块 / 见证环 / 发币 / 余额）。
@@ -108,8 +121,10 @@ private fun OverviewSection(s: LedgerStrings) {
     var summary by remember { mutableStateOf<JSONObject?>(null) }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        summary = ok(FwmcApi.getLedgerSummary())
-        loaded = true
+        refreshLedger {
+            summary = ok(FwmcApi.getLedgerSummary())
+            loaded = true
+        }
     }
 
     val o = summary
@@ -186,15 +201,17 @@ private fun TransactionsSection(s: LedgerStrings) {
     var loaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(applied, page) {
-        val obj = ok(FwmcApi.getLedgerTransactions(applied, page, 20))
-        if (obj != null) {
-            items = obj.items()
-            totalPages = obj.optInt("total_pages", 1).coerceAtLeast(1)
-            total = obj.num("total")
-        } else {
-            items = emptyList()
+        refreshLedger {
+            val obj = ok(FwmcApi.getLedgerTransactions(applied, page, 20))
+            if (obj != null) {
+                items = obj.items()
+                totalPages = obj.optInt("total_pages", 1).coerceAtLeast(1)
+                total = obj.num("total")
+            } else {
+                items = emptyList()
+            }
+            loaded = true
         }
-        loaded = true
     }
 
     SectionCard(title = s.transactions) {
@@ -289,9 +306,18 @@ private fun TxRowView(s: LedgerStrings, tx: JSONObject) {
 private fun EpochsSection(s: LedgerStrings) {
     var items by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var detailEpoch by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) {
-        items = ok(FwmcApi.getLedgerEpochs(100))?.items() ?: emptyList()
-        loaded = true
+        refreshLedger {
+            items = ok(FwmcApi.getLedgerEpochs(100))?.items() ?: emptyList()
+            loaded = true
+        }
+    }
+
+    val de = detailEpoch
+    if (de != null) {
+        EpochDetailSection(epoch = de, onBack = { detailEpoch = null })
+        return
     }
 
     SectionCard(title = s.epochs) {
@@ -300,10 +326,16 @@ private fun EpochsSection(s: LedgerStrings) {
             items.isEmpty() -> EmptyHint(s.noData)
             else -> items.forEach { e ->
                 val settled = e.optBoolean("settled", false)
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                val epoch = e.num("epoch")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { detailEpoch = epoch }
+                        .padding(vertical = 5.dp),
+                ) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "${s.epochLabel} ${e.num("epoch")}",
+                            text = "${s.epochLabel} $epoch",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -314,6 +346,11 @@ private fun EpochsSection(s: LedgerStrings) {
                             fontSize = 11.sp,
                             color = if (settled) IncomeGreen else TextSecondary,
                         )
+                        Text(
+                            text = "  ›",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                     Text(
                         text = "${s.tickCount} ${e.num("tick_count")}  ·  " +
@@ -322,6 +359,77 @@ private fun EpochsSection(s: LedgerStrings) {
                         color = TextSecondary,
                     )
                     Text(text = e.optString("start_time_display"), fontSize = 10.sp, color = TextMuted)
+                }
+            }
+        }
+    }
+}
+
+/** 纪元详情：核心是该纪元内部的全部交易记录。 */
+@Composable
+private fun EpochDetailSection(epoch: Long, onBack: () -> Unit) {
+    val s = LocalAppStrings.current.ledger
+    var page by remember(epoch) { mutableIntStateOf(1) }
+    var totalPages by remember(epoch) { mutableIntStateOf(1) }
+    var total by remember(epoch) { mutableStateOf(0L) }
+    var items by remember(epoch) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var epochInfo by remember(epoch) { mutableStateOf<JSONObject?>(null) }
+    var loaded by remember(epoch) { mutableStateOf(false) }
+
+    LaunchedEffect(epoch, page) {
+        refreshLedger {
+            val obj = ok(FwmcApi.getLedgerTransactions("", page, 50, epoch))
+            if (obj != null) {
+                items = obj.items()
+                totalPages = obj.optInt("total_pages", 1).coerceAtLeast(1)
+                total = obj.num("total")
+            } else {
+                items = emptyList()
+            }
+            val epochs = ok(FwmcApi.getLedgerEpochs(200))?.items() ?: emptyList()
+            epochInfo = epochs.firstOrNull { it.num("epoch") == epoch }
+            loaded = true
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SubPageHeader(title = "${s.epochLabel} $epoch", onBack = onBack)
+        val info = epochInfo
+        if (info != null) {
+            val settled = info.optBoolean("settled", false)
+            SectionCard(title = "${s.epochLabel} $epoch") {
+                KeyValueRow(s.tickCount, info.num("tick_count").toString())
+                KeyValueRow(s.totalReward, info.optString("total_reward_display"))
+                KeyValueRow(s.status, if (settled) s.settled else s.pending)
+                KeyValueRow(s.time, info.optString("start_time_display"))
+                if (info.optString("end_time_display").isNotEmpty()) {
+                    KeyValueRow(s.endTime, info.optString("end_time_display"))
+                }
+                if (info.optString("hash").isNotEmpty()) {
+                    KeyValueRow(s.hash, shortAddr(info.optString("hash"), 22))
+                }
+            }
+        }
+        SectionCard(title = "${s.transactions} · ${s.totalTemplate.format(total)}") {
+            when {
+                !loaded -> Text(s.noData, color = TextMuted, fontSize = 13.sp)
+                items.isEmpty() -> EmptyHint(s.noData)
+                else -> items.forEachIndexed { idx, tx ->
+                    if (idx > 0) Divider()
+                    TxDetailRow(s, tx)
+                }
+            }
+        }
+        if (loaded && totalPages > 1) {
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(enabled = page > 1, onClick = { page -= 1 }) { Text(s.prev) }
+                    Text(s.pageTemplate.format(page, totalPages), fontSize = 12.sp, color = TextSecondary)
+                    TextButton(enabled = page < totalPages, onClick = { page += 1 }) { Text(s.next) }
                 }
             }
         }
@@ -340,12 +448,20 @@ fun BlockchainBlocksSection() {
     var dynamicBlocks by remember { mutableStateOf<Map<Long, List<JSONObject>>>(emptyMap()) }
     var jumpText by remember { mutableStateOf("") }
     var jumpMsg by remember { mutableStateOf("") }
+    var detailEpoch by remember { mutableStateOf<Long?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        items = ok(FwmcApi.getLedgerBlocks(500))?.items() ?: emptyList()
-        genesis = ok(FwmcApi.getGenesis())
-        loaded = true
+        refreshLedger {
+            items = ok(FwmcApi.getLedgerBlocks(500))?.items() ?: emptyList()
+            genesis = ok(FwmcApi.getGenesis())
+            loaded = true
+        }
+    }
+    val de = detailEpoch
+    if (de != null) {
+        EpochDetailSection(epoch = de, onBack = { detailEpoch = null })
+        return
     }
     if (!loaded) {
         SectionCard(title = s.blocks) { Text(s.noData, color = TextMuted, fontSize = 13.sp) }
@@ -416,13 +532,37 @@ fun BlockchainBlocksSection() {
 
     if (currentEpoch == 0L) {
         val title = "${s.epochLabel} 0 · ${s.initialAllocation}"
-        SectionCard(title = title) {
+        SectionCard(
+            title = title,
+            trailing = {
+                Text(
+                    text = "${s.transactions} ›",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable { detailEpoch = 0L }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            },
+        ) {
             GenesisAllocationList(s, genesis)
         }
     } else {
         val epochBlocks = (dynamicBlocks[currentEpoch] ?: items.filter { it.num("epoch") == currentEpoch })
             .sortedByDescending { it.num("height") }
-        SectionCard(title = "${s.epochLabel} $currentEpoch") {
+        SectionCard(
+            title = "${s.epochLabel} $currentEpoch",
+            trailing = {
+                Text(
+                    text = "${s.transactions} ›",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable { detailEpoch = currentEpoch }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            },
+        ) {
             if (epochBlocks.isEmpty()) {
                 EmptyHint(s.noData)
             } else {
@@ -616,8 +756,10 @@ private fun RingsSection(s: LedgerStrings) {
     var obj by remember { mutableStateOf<JSONObject?>(null) }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        obj = ok(FwmcApi.getLedgerRings(0, 50))
-        loaded = true
+        refreshLedger {
+            obj = ok(FwmcApi.getLedgerRings(0, 50))
+            loaded = true
+        }
     }
 
     val o = obj
@@ -715,9 +857,11 @@ private fun RewardsSection(s: LedgerStrings) {
     var allocations by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        rewards = ok(FwmcApi.getLedgerRewards(0, 100))?.items() ?: emptyList()
-        allocations = ok(FwmcApi.getLedgerAllocations(0, 100))?.items() ?: emptyList()
-        loaded = true
+        refreshLedger {
+            rewards = ok(FwmcApi.getLedgerRewards(0, 100))?.items() ?: emptyList()
+            allocations = ok(FwmcApi.getLedgerAllocations(0, 100))?.items() ?: emptyList()
+            loaded = true
+        }
     }
 
     SectionCard(title = s.rewards) {
@@ -790,8 +934,10 @@ private fun BalancesSection(s: LedgerStrings) {
     var items by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        items = ok(FwmcApi.getLedgerBalances(100))?.items() ?: emptyList()
-        loaded = true
+        refreshLedger {
+            items = ok(FwmcApi.getLedgerBalances(100))?.items() ?: emptyList()
+            loaded = true
+        }
     }
 
     SectionCard(title = s.balances) {

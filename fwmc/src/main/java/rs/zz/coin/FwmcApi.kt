@@ -90,9 +90,13 @@ object FwmcApi {
     suspend fun getLedgerSummary(address: String = ""): String =
         io { apiGetLedgerSummary(address) }
 
-    /** 交易分页；`address` 非空时只看该地址相关的交易。 */
-    suspend fun getLedgerTransactions(address: String = "", page: Int = 1, perPage: Int = 20): String =
-        io { apiGetLedgerTransactions(address, page, perPage) }
+    /** 交易分页；`address` 非空时只看该地址相关的交易，`epoch >= 0` 时只看该纪元内部交易（<0 = 全部）。 */
+    suspend fun getLedgerTransactions(
+        address: String = "",
+        page: Int = 1,
+        perPage: Int = 20,
+        epoch: Long = -1L,
+    ): String = io { apiGetLedgerTransactions(address, page, perPage, epoch) }
 
     /** epoch 列表（按 day 倒序）。 */
     suspend fun getLedgerEpochs(limit: Int = 50): String =
@@ -255,7 +259,7 @@ object FwmcApi {
     private external fun apiGetWeights(): String
     private external fun apiGetGenesis(): String
     private external fun apiGetLedgerSummary(address: String): String
-    private external fun apiGetLedgerTransactions(address: String, page: Int, perPage: Int): String
+    private external fun apiGetLedgerTransactions(address: String, page: Int, perPage: Int, epoch: Long): String
     private external fun apiGetLedgerEpochs(limit: Int): String
     private external fun apiGetLedgerRewards(epoch: Long, limit: Int): String
     private external fun apiGetLedgerAllocations(epoch: Long, limit: Int): String

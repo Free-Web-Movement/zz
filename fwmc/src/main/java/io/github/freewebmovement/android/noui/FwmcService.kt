@@ -60,6 +60,7 @@ class FwmcService : Service() {
                         JSONObject(FwmcApi.clearAllExceptWalletAndProfile())
                             .optBoolean("success", false)
                     }
+                    ProfileSync.clearCache()
                     withContext(Dispatchers.Main) {
                         // 无论清除结果如何都恢复节点；清除标记保证此时无网络。
                         startNode()
