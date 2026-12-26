@@ -12,6 +12,7 @@ gradle
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/release-dist/
 /captures
 .externalNativeBuild
 .cxx
