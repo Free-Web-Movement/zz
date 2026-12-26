@@ -128,3 +128,8 @@ Android 侧按 `connected` 如实展示，不做补偿逻辑。
   cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o <本仓库>/fwmc/src/main/jniLibs build --release --lib
   ```
   即 4 个 ABI 的 `fwmc/src/main/jniLibs/<abi>/libfwmc.so` 由该命令生成。
+
+## 提交规则（PR-only）
+
+- **所有提交都必须以 Pull Request 形式提交**，先推送到独立分支再创建 PR 合并到 `main`。
+- **禁止直接 `git push` 到 `main`**（包括修复、文档、子模块更新与构建产物）。
