@@ -77,13 +77,12 @@ for arch in $SERVER_ARCHES; do
     echo "==> 构建 $arch（$triple，使用 $gcc）"
     triple_upper="$(echo "$triple" | tr 'a-z-' 'A-Z_')"
     (
+        # 注意：bash export 变量名不能含连字符，统一使用下划线形式（cc crate 原生支持）
         triple_us="$(echo "$triple" | tr '-' '_')"
         export "CARGO_TARGET_${triple_upper}_LINKER=$gcc"
-        export "CC_${triple}=$gcc"
         export "CC_${triple_us}=$gcc"
         export "CC_${triple_upper}=$gcc"
         if command -v "$ar" >/dev/null 2>&1; then
-            export "AR_${triple}=$ar"
             export "AR_${triple_us}=$ar"
             export "AR_${triple_upper}=$ar"
         fi
