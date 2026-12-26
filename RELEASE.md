@@ -29,7 +29,7 @@
 
 发布脚本 `build-server-multiarch.sh` 会校验 `release-dist/` 下每个 `fwmc-*` 都有非 `0x0` 的可执行入口，防止误把 `libfwmc.so` 当作服务器可执行文件发布。
 
-**服务器可执行二进制一律不提交到 git**：`release-dist/` 已在 `.gitignore` 中忽略，仅作为本地/CI 构建的发布暂存目录；发布时直接作为 GitHub Release 附件与 APK 一起上传。git 中只保留打进 APK 的 JNI 动态库 `libfwmc.so`、子模块指针和发布脚本。
+**服务器可执行二进制不属于源码管理**：一律不提交到 git，`release-dist/` 已在 `.gitignore` 中忽略，仅作为本地/CI 构建的发布暂存目录。**只有在后期发布 APK 时，才把 `release-dist/` 中的服务器可执行二进制与 APK 一起上传到 GitHub Release 附件**。git 源码管理中只保留打进 APK 的 JNI 动态库 `libfwmc.so`、子模块指针和发布脚本。
 
 服务器端**仅发布 Linux** 二进制（不发布 macOS / Windows），默认包含架构 `x86_64`、`aarch64`、`armv7`、`i686`、`riscv64`。
 可通过环境变量调整：
