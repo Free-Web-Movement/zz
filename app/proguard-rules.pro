@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# JNI 入口类与方法由 Rust 端按名称查找，不能被 R8 混淆/裁剪
+-keep class rs.zz.coin.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

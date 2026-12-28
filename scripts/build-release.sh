@@ -28,28 +28,57 @@ VERSION_NAME="${VERSION_NAME:-1.0}"
 mkdir -p "$OUT_DIR"
 
 if [ "${SKIP_APK:-0}" != "1" ]; then
-    echo "==> [1/2] 构建 Android 客户端 release APK（包含全部 ABI 架构）"
+    echo "==> [1/2] 构建 Android 客户端 release APK（4 个 ABI 单架构 + 1 个 universal）"
     (cd "$ROOT_DIR" && ./gradlew :app:assembleRelease)
 
-    APK=$(find "$ROOT_DIR/app/build/outputs/apk/release" -maxdepth 1 -name '*.apk' | head -1)
-    if [ -z "$APK" ]; then
-        echo "未找到 release APK" >&2
-        exit 1
-    fi
+    OUT_REL="$ROOT_DIR/app/build/outputs/apk/release"
+    BT=$(ls -d /disk2vm/Android/Sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
+    [ -z "$BT" ] && BT=$(ls -d /run/media/eric/*/Android/Sdk/build-tools/* 2>/dev/null | sort -V | tail -1)
+    [ -z "$BT" ] && BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+    [ -d "$BT" ] || { echo "未找到 Android build-tools" >&2; exit 1; }
+    KEYSTORE="${ALPHA_KEYSTORE:-$HOME/.android/debug.keystore}"
+    KEYSTORE_PASS="${ALPHA_KEYSTORE_PASS:-android}"
+    KEY_ALIAS="${ALPHA_KEY_ALIAS:-androiddebugkey}"
+    KEY_PASS="${ALPHA_KEY_PASS:-$KEYSTORE_PASS}"
 
-    APK_ENTRIES=$(unzip -Z1 "$APK")
+    sign_apk() {
+        local src="$1" dst="$2"
+        "$BT/zipalign" -f -p 4 "$src" /tmp/zz-release-aligned.apk
+        "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" \
+            --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
+            --out "$dst" /tmp/zz-release-aligned.apk
+    }
+
+    # universal
+    UNI_SRC="$OUT_REL/app-universal-release-unsigned.apk"
+    [ -f "$UNI_SRC" ] || UNI_SRC=$(find "$OUT_REL" -maxdepth 1 -name 'app-release-unsigned.apk' | head -1)
+    [ -f "$UNI_SRC" ] || { echo "未找到 universal release APK" >&2; exit 1; }
+    APK_ENTRIES=$(unzip -Z1 "$UNI_SRC")
     for abi in arm64-v8a armeabi-v7a x86 x86_64; do
         for lib in libfwmc.so libzz_rs.so; do
             if ! grep -qx "lib/$abi/$lib" <<< "$APK_ENTRIES"; then
-                echo "APK 缺少架构库: lib/$abi/$lib" >&2
+                echo "universal APK 缺少架构库: lib/$abi/$lib" >&2
                 exit 1
             fi
         done
     done
+    sign_apk "$UNI_SRC" "$OUT_DIR/zz-${VERSION_NAME}-android-universal.apk"
+    echo "    APK: $OUT_DIR/zz-${VERSION_NAME}-android-universal.apk"
 
-    APK_OUT="$OUT_DIR/zz-${VERSION_NAME}-android-universal.apk"
-    cp "$APK" "$APK_OUT"
-    echo "    APK: $APK_OUT"
+    # 4 个单架构 APK
+    for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+        SRC="$OUT_REL/app-${abi}-release-unsigned.apk"
+        [ -f "$SRC" ] || { echo "未找到 $abi release APK" >&2; exit 1; }
+        ENTRIES=$(unzip -Z1 "$SRC")
+        for lib in libfwmc.so libzz_rs.so; do
+            if ! grep -qx "lib/$abi/$lib" <<< "$ENTRIES"; then
+                echo "$abi APK 缺少架构库: lib/$abi/$lib" >&2
+                exit 1
+            fi
+        done
+        sign_apk "$SRC" "$OUT_DIR/zz-${VERSION_NAME}-android-${abi}.apk"
+        echo "    APK: $OUT_DIR/zz-${VERSION_NAME}-android-${abi}.apk"
+    done
 else
     echo "==> [1/2] SKIP_APK=1：跳过 APK 构建"
 fi
