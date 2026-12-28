@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -124,6 +126,10 @@ fun WalletScreen(onBack: () -> Unit = {}) {
     var balance by remember { mutableStateOf(BigInteger.ZERO) }
     var myAddress by remember { mutableStateOf("") }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var exportPhrase by remember { mutableStateOf<String?>(null) }
+    val exportScope = rememberCoroutineScope()
+    val exportClip = LocalClipboardManager.current
+    val exportCtx = LocalContext.current
 
     LaunchedEffect(running, refreshTick) {
         while (true) {
@@ -164,10 +170,53 @@ fun WalletScreen(onBack: () -> Unit = {}) {
                 modifier = Modifier.weight(1f),
             )
             Text(
+                s.wallets.exportMnemonic,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable {
+                        exportScope.launch {
+                            val r = runCatching {
+                                JSONObject(FwmcApi.exportWalletMnemonic(myAddress))
+                            }.getOrDefault(JSONObject())
+                            if (r.optBoolean("success")) {
+                                exportPhrase = r.optString("mnemonic")
+                            } else {
+                                Toast.makeText(
+                                    exportCtx,
+                                    r.optString("error", s.wallets.exportFailed),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            Text(
                 s.mine.manageCreate + "  ›",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { showManage = true }.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        exportPhrase?.let { phrase ->
+            AlertDialog(
+                onDismissRequest = { exportPhrase = null },
+                title = { Text(s.wallets.exportMnemonicTitle) },
+                text = {
+                    SelectionContainer {
+                        Text(phrase, fontSize = 14.sp, color = TextPrimary)
+                    }
+                },
+                confirmButton = {
+                    Row {
+                        TextButton(onClick = {
+                            exportClip.setText(AnnotatedString(phrase))
+                            Toast.makeText(exportCtx, s.common.copied, Toast.LENGTH_SHORT).show()
+                        }) { Text(s.common.copy) }
+                        TextButton(onClick = { exportPhrase = null }) { Text(s.wallets.done) }
+                    }
+                },
             )
         }
         Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
