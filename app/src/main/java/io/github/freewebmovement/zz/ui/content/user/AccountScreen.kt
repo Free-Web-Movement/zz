@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -105,6 +106,8 @@ fun AccountScreen(
     var pwProtectTarget by remember { mutableStateOf<AcctRow?>(null) }
     // id to mode: switch | repair
     var authTarget by remember { mutableStateOf<Pair<AcctRow, String>?>(null) }
+    var exportPhrase by remember { mutableStateOf<String?>(null) }
+    val exportClip = LocalClipboardManager.current
     val listCtx = androidx.compose.ui.platform.LocalContext.current
 
     suspend fun load() {
@@ -238,6 +241,18 @@ fun AccountScreen(
                                         })
                                     Text(s.account.privateChatProtect, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
                                         modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable { pwProtectTarget = a })
+                                    Text(s.wallets.exportMnemonic, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                        modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable {
+                                            scope.launch {
+                                                val r = runCatching { JSONObject(FwmcApi.exportWalletMnemonic(a.id)) }
+                                                    .getOrDefault(JSONObject())
+                                                if (r.optBoolean("success")) {
+                                                    exportPhrase = r.optString("mnemonic")
+                                                } else {
+                                                    Toast.makeText(listCtx, r.optString("error", s.wallets.exportFailed), Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        })
                                     Text(s.account.repair, color = TextMuted, fontSize = 13.sp,
                                         modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable { authTarget = a to "repair" })
                                     Text(s.account.delete, color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
@@ -267,6 +282,27 @@ fun AccountScreen(
                     io.github.freewebmovement.android.noui.FwmcService.restart(ctx)
                     FwmcSession.refresh()
                     refresh++
+                }
+            },
+        )
+    }
+
+    exportPhrase?.let { phrase ->
+        AlertDialog(
+            onDismissRequest = { exportPhrase = null },
+            title = { Text(s.wallets.exportMnemonicTitle) },
+            text = {
+                SelectionContainer {
+                    Text(phrase, fontSize = 14.sp, color = TextPrimary)
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        exportClip.setText(AnnotatedString(phrase))
+                        Toast.makeText(listCtx, s.common.copied, Toast.LENGTH_SHORT).show()
+                    }) { Text(s.common.copy) }
+                    TextButton(onClick = { exportPhrase = null }) { Text(s.wallets.done) }
                 }
             },
         )
