@@ -144,6 +144,10 @@ data class OnboardingStrings(
     val networkBody: String,
     val accountTitle: String,
     val accountBody: String,
+    val mnemonicTitle: String,
+    val mnemonicBody: String,
+    val copyMnemonic: String,
+    val mnemonicSaved: String,
     val next: String,
 )
 

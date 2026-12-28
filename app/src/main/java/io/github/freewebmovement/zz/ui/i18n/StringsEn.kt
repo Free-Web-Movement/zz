@@ -58,7 +58,11 @@ val StringsEn = AppStrings(
         networkTitle = "Node and network",
         networkBody = "After the app starts, a node runs on this device, connects to public nodes, and syncs the ledger. Witnessing and epoch rewards run automatically.",
         accountTitle = "Create your account",
-        accountBody = "Creating an account creates a wallet with a default profile, stored on this device. You do not need to write down a mnemonic; keeping it safe is up to you.",
+        accountBody = "Creating an account creates a wallet with a default profile, stored on this device. The next step shows the mnemonic; write it down or copy it somewhere safe. Keeping it safe is up to you.",
+        mnemonicTitle = "Save your mnemonic",
+        mnemonicBody = "This is the only way to recover your wallet assets. Write it down or copy it to a safe offline place and never share it with anyone.",
+        copyMnemonic = "Copy mnemonic",
+        mnemonicSaved = "I have saved it, continue",
         next = "Next",
     ),
     contacts = ContactsStrings(

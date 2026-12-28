@@ -59,7 +59,11 @@ val StringsZh = AppStrings(
         networkTitle = "节点与网络",
         networkBody = "应用启动后会在本机运行节点，与公网节点相连并同步账本。见证与分币由网络自动完成，无需手动操作。",
         accountTitle = "创建你的帐号",
-        accountBody = "创建帐号即创建一个钱包，并生成默认个人资料，保存在本机。无需记录助记词，安全性由你自行保证。",
+        accountBody = "创建帐号即创建一个钱包，并生成默认个人资料，保存在本机。下一步将显示助记词，请抄写或复制保存到安全的地方；安全性由你自行保证。",
+        mnemonicTitle = "保存助记词",
+        mnemonicBody = "这是恢复钱包资产的唯一凭证。请抄写或复制到安全的地方离线保存，不要泄露给他人。",
+        copyMnemonic = "复制助记词",
+        mnemonicSaved = "我已保存，进入应用",
         next = "下一步",
     ),
     contacts = ContactsStrings(
