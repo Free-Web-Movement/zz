@@ -2,6 +2,7 @@ package io.github.freewebmovement.zz.ui.content.user
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -158,29 +159,29 @@ fun AccountScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(14.dp)) {
-                            // 头像：有则显示本地文件，无则默认人形
-                            if (a.avatarUri != null) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                                        .data(a.avatarUri)
-                                        .build(),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    error = painterResource(io.github.freewebmovement.zz.R.drawable.ic_default_avatar),
-                                    modifier = Modifier.size(44.dp).clip(CircleShape),
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(io.github.freewebmovement.zz.R.drawable.ic_default_avatar),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(44.dp).clip(CircleShape),
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Column {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // 头像：有则显示本地文件，无则默认人形
+                                if (a.avatarUri != null) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                                            .data(a.avatarUri)
+                                            .build(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        error = painterResource(io.github.freewebmovement.zz.R.drawable.ic_default_avatar),
+                                        modifier = Modifier.size(44.dp).clip(CircleShape),
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(io.github.freewebmovement.zz.R.drawable.ic_default_avatar),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(44.dp).clip(CircleShape),
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
                                     Text(
                                         a.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary,
                                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -195,69 +196,73 @@ fun AccountScreen(
                                             Text(s.account.currentAccount, color = Color.White, fontSize = 11.sp, maxLines = 1)
                                         }
                                     }
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                        Text(a.id, fontSize = 11.sp, color = TextSecondary, maxLines = 1)
+                                        val clip = LocalClipboardManager.current
+                                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                                        androidx.compose.material3.Icon(
+                                            painter = androidx.compose.ui.res.painterResource(io.github.freewebmovement.zz.R.drawable.ic_copy),
+                                            contentDescription = s.common.copy,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(start = 8.dp)
+                                                .size(15.dp)
+                                                .clickable {
+                                                    clip.setText(AnnotatedString(a.id))
+                                                    Toast.makeText(ctx, s.common.copied, Toast.LENGTH_SHORT).show()
+                                                },
+                                        )
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                                    Text(a.id, fontSize = 11.sp, color = TextSecondary, maxLines = 1)
-                                    val clip = LocalClipboardManager.current
-                                    val ctx = androidx.compose.ui.platform.LocalContext.current
-                                    androidx.compose.material3.Icon(
-                                        painter = androidx.compose.ui.res.painterResource(io.github.freewebmovement.zz.R.drawable.ic_copy),
-                                        contentDescription = s.common.copy,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .padding(start = 8.dp)
-                                            .size(15.dp)
-                                            .clickable {
-                                                clip.setText(AnnotatedString(a.id))
-                                                Toast.makeText(ctx, s.common.copied, Toast.LENGTH_SHORT).show()
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (isCurrent) {
+                                        Text(
+                                            s.account.profileAvatar,
+                                            color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                            modifier = Modifier.padding(bottom = 8.dp).clickable {
+                                                updatePage(io.github.freewebmovement.zz.ui.common.PageType.MineFwmcProfile)
                                             },
-                                    )
-                                }
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                if (isCurrent) {
+                                        )
+                                    }
                                     Text(
-                                        s.account.profileAvatar,
+                                        if (isCurrent) s.account.logout else s.account.switch,
                                         color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
-                                        modifier = Modifier.padding(bottom = 8.dp).clickable {
-                                            updatePage(io.github.freewebmovement.zz.ui.common.PageType.MineFwmcProfile)
+                                        modifier = Modifier.clickable {
+                                            if (isCurrent) {
+                                                scope.launch { runCatching { FwmcApi.logout() }; FwmcSession.refresh() }
+                                            } else authTarget = a to "switch"
                                         },
                                     )
                                 }
-                                Text(
-                                    if (isCurrent) s.account.logout else s.account.switch,
-                                    color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                            }
+                            // 操作按钮独占一行，避免挤占帐号名称/地址区域
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text(s.account.edit, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
                                     modifier = Modifier.clickable {
-                                        if (isCurrent) {
-                                            scope.launch { runCatching { FwmcApi.logout() }; FwmcSession.refresh() }
-                                        } else authTarget = a to "switch"
-                                    },
-                                )
-                                Row {
-                                    Text(s.account.edit, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
-                                        modifier = Modifier.padding(top = 8.dp).clickable {
-                                            editAccount = a.id to a.name
-                                            updatePage(io.github.freewebmovement.zz.ui.common.PageType.MineUserEdit)
-                                        })
-                                    Text(s.account.privateChatProtect, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
-                                        modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable { pwProtectTarget = a })
-                                    Text(s.wallets.exportMnemonic, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
-                                        modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable {
-                                            scope.launch {
-                                                val r = runCatching { JSONObject(FwmcApi.exportWalletMnemonic(a.id)) }
-                                                    .getOrDefault(JSONObject())
-                                                if (r.optBoolean("success")) {
-                                                    exportPhrase = r.optString("mnemonic")
-                                                } else {
-                                                    Toast.makeText(listCtx, r.optString("error", s.wallets.exportFailed), Toast.LENGTH_SHORT).show()
-                                                }
+                                        editAccount = a.id to a.name
+                                        updatePage(io.github.freewebmovement.zz.ui.common.PageType.MineUserEdit)
+                                    })
+                                Text(s.account.privateChatProtect, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                    modifier = Modifier.clickable { pwProtectTarget = a })
+                                Text(s.wallets.exportMnemonic, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            val r = runCatching { JSONObject(FwmcApi.exportWalletMnemonic(a.id)) }
+                                                .getOrDefault(JSONObject())
+                                            if (r.optBoolean("success")) {
+                                                exportPhrase = r.optString("mnemonic")
+                                            } else {
+                                                Toast.makeText(listCtx, r.optString("error", s.wallets.exportFailed), Toast.LENGTH_SHORT).show()
                                             }
-                                        })
-                                    Text(s.account.repair, color = TextMuted, fontSize = 13.sp,
-                                        modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable { authTarget = a to "repair" })
-                                    Text(s.account.delete, color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
-                                        modifier = Modifier.padding(start = 10.dp, top = 8.dp).clickable { deleteTarget = a })
-                                }
+                                        }
+                                    })
+                                Text(s.account.repair, color = TextMuted, fontSize = 13.sp,
+                                    modifier = Modifier.clickable { authTarget = a to "repair" })
+                                Text(s.account.delete, color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+                                    modifier = Modifier.clickable { deleteTarget = a })
                             }
                         }
                     }
