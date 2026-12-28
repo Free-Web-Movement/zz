@@ -16,7 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import io.github.freewebmovement.zz.ClientUpdater
 import io.github.freewebmovement.zz.ui.content.FwmcSession
-import io.github.freewebmovement.zz.ui.content.LoginScreen
+import io.github.freewebmovement.zz.ui.content.OnboardingScreen
 import io.github.freewebmovement.zz.ui.theme.AppTheme
 import io.github.freewebmovement.zz.ui.theme.ZzTheme
 
@@ -50,10 +50,10 @@ class MainActivity : ComponentActivity() {
                         runCatching { ClientUpdater.checkAndInstall(applicationContext) }
                     }
                     Scaffold(modifier = Modifier.fillMaxSize()) {
-                        if (FwmcSession.current == null) {
-                            LoginScreen()
-                        } else {
-                            TabView()
+                        when (FwmcSession.hasAccounts) {
+                            true -> TabView()
+                            false -> OnboardingScreen()
+                            null -> Unit
                         }
                     }
                 }

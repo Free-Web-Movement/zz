@@ -52,6 +52,15 @@ val StringsEn = AppStrings(
         createAccount = "Create account",
         accountHint = "Accounts are local temporary numeric IDs, removable anytime;\nwallets are stored independently, deleting an account does not affect wallets.",
     ),
+    onboarding = OnboardingStrings(
+        welcomeTitle = "Welcome to FWMC",
+        welcomeBody = "FWMC is a decentralized P2P network. Your phone is itself a node in the network and does not depend on any central server.",
+        networkTitle = "Node and network",
+        networkBody = "After the app starts, a node runs on this device, connects to public nodes, and syncs the ledger. Witnessing and epoch rewards run automatically.",
+        accountTitle = "Create your account",
+        accountBody = "The account is a local numeric ID used for chat and the wallet. A name is required; a password is optional. Wallets are stored separately, so deleting an account does not affect the wallet.",
+        next = "Next",
+    ),
     contacts = ContactsStrings(
         title = "Contacts",
         noContacts = "No contacts yet, tap + to add",

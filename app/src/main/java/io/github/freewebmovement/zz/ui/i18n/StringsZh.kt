@@ -53,6 +53,15 @@ val StringsZh = AppStrings(
         createAccount = "创建帐号",
         accountHint = "帐号为本地临时数字ID，可随时删除；\n钱包独立保存，删除帐号不影响钱包。",
     ),
+    onboarding = OnboardingStrings(
+        welcomeTitle = "欢迎使用 FWMC",
+        welcomeBody = "FWMC 是一个去中心化的 P2P 网络。你的手机本身就是网络中的一个节点，不依赖任何中心服务器。",
+        networkTitle = "节点与网络",
+        networkBody = "应用启动后会在本机运行节点，与公网节点相连并同步账本。见证与分币由网络自动完成，无需手动操作。",
+        accountTitle = "创建你的帐号",
+        accountBody = "帐号是本地数字 ID，用于聊天与钱包。名称必填，密码可选；钱包独立保存，删除帐号不影响钱包。",
+        next = "下一步",
+    ),
     contacts = ContactsStrings(
         title = "联系人",
         noContacts = "暂无联系人，点击右上角添加",

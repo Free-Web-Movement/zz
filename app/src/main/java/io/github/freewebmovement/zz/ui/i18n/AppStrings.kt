@@ -4,6 +4,7 @@ package io.github.freewebmovement.zz.ui.i18n
 data class AppStrings(
     val common: CommonStrings,
     val login: LoginStrings,
+    val onboarding: OnboardingStrings,
     val contacts: ContactsStrings,
     val message: MessageStrings,
     val tabs: TabsStrings,
@@ -136,6 +137,16 @@ data class CommonStrings(
 )
 
 /** 登录页 */
+data class OnboardingStrings(
+    val welcomeTitle: String,
+    val welcomeBody: String,
+    val networkTitle: String,
+    val networkBody: String,
+    val accountTitle: String,
+    val accountBody: String,
+    val next: String,
+)
+
 data class LoginStrings(
     val title: String,
     val accountName: String,
