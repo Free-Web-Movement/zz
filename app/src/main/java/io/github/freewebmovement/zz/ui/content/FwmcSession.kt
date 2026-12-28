@@ -7,21 +7,22 @@ import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 
 /**
- * 当前激活帐号（null = 未选中）。本机有帐号即视为已登录。
- * [hasAccounts]：null = 尚未读取；true = 已有帐号（直接进入主界面）；false = 新用户（进入导引）。
+ * 当前帐号 = 绑定（主）钱包；帐号 ID 即钱包地址。
+ * [current]：(钱包地址, 名称)，null = 没有绑定钱包。
+ * [hasAccounts]：null = 尚未读取；true = 已有钱包/帐号（直接进入主界面）；false = 新用户（进入导引）。
  */
 object FwmcSession {
     var current by mutableStateOf<Pair<String, String>?>(null)
     var hasAccounts by mutableStateOf<Boolean?>(null)
 
     suspend fun refresh() {
-        val o = runCatching { JSONObject(FwmcApi.currentAccount()) }.getOrNull()
-        current = if (o?.optBoolean("success") == true && o.has("id")) {
-            o.optString("id") to o.optString("name")
-        } else null
-        val list = runCatching { JSONObject(FwmcApi.listAccounts()) }.getOrNull()
-        if (list?.optBoolean("success") == true && list.has("accounts")) {
-            hasAccounts = (list.optJSONArray("accounts")?.length() ?: 0) > 0
+        val o = runCatching { JSONObject(FwmcApi.listWallets()) }.getOrNull()
+        if (o?.optBoolean("success") == true && o.has("wallets")) {
+            val arr = o.optJSONArray("wallets")
+            val list = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }
+            hasAccounts = list.isNotEmpty()
+            current = list.firstOrNull { it.optBoolean("bound") }
+                ?.let { it.optString("address") to it.optString("name") }
         }
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import io.github.freewebmovement.zz.ui.i18n.AppLang
 import rs.zz.coin.FwmcApi
 
 /** 首次启动的导引流程：介绍 → 节点与网络 → 创建帐号。完成后自动进入主界面。 */
@@ -60,13 +59,9 @@ fun OnboardingScreen() {
                 Button(
                     onClick = {
                         scope.launch {
-                            val language = if (AppLang.localeCode == "en") "english" else "chinese_simplified"
-                            val n = name.trim()
-                            val w = runCatching { JSONObject(FwmcApi.createWallet(n, language)) }
+                            // 创建帐号 = 创建钱包（含默认 Profile），钱包地址即帐号 ID。
+                            val r = runCatching { JSONObject(FwmcApi.createAccount(name.trim(), "")) }
                                 .getOrDefault(JSONObject())
-                            val r = if (w.optBoolean("success")) {
-                                runCatching { JSONObject(FwmcApi.createAccount(n, "")) }.getOrDefault(JSONObject())
-                            } else w
                             if (r.optBoolean("success")) {
                                 FwmcSession.refresh()
                             } else {
