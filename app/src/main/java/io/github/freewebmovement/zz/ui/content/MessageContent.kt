@@ -315,6 +315,14 @@ fun MessageContent(initialChat: Pair<String, String>? = null) {
 //  Session list
 // ============================================================
 
+private object ChatMsgsCache {
+    private val map = HashMap<String, List<ChatMsg>>()
+    fun get(contact: String): List<ChatMsg> = map[contact] ?: emptyList()
+    fun put(contact: String, msgs: List<ChatMsg>) {
+        if (map[contact] != msgs) map[contact] = msgs
+    }
+}
+
 private object SessionListCache {
     private var owner: String = ""
     var sessions: List<SessionItem> = emptyList()
@@ -369,8 +377,13 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
             SessionListCache.put(sessionKey, localSessions)
         }
         if (allAddrs.isEmpty()) return
+        // 已有本地缓存资料的联系人不再重复远端拉取，避免列表随轮询变化。
+        val needProfile = allAddrs.filter { addr ->
+            ProfileSync.cached(addr) == null && prevByAddr[addr]?.profile == null
+        }
+        if (needProfile.isEmpty()) return
         val profileMap = coroutineScope {
-            allAddrs.map { addr ->
+            needProfile.map { addr ->
                 async(Dispatchers.IO) {
                     val p = runCatching { ProfileSync.resolve(addr) }.getOrNull()
                     if (p != null) addr to p else null
@@ -668,7 +681,7 @@ private fun decorate(msgs: List<ChatMsg>): List<ChatEntry> {
 @Composable
 fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
-    var msgs by remember { mutableStateOf<List<ChatMsg>>(emptyList()) }
+    var msgs by remember(contact) { mutableStateOf(ChatMsgsCache.get(contact)) }
     var input by remember { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
     var showActions by remember { mutableStateOf(false) }
@@ -725,13 +738,18 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(contact, refresh) {
-        msgs = parseMessages(FwmcApi.getChatMessages(contact))
+    suspend fun reloadMessages() {
+        val next = parseMessages(FwmcApi.getChatMessages(contact))
+        if (next != msgs) {
+            msgs = next
+            ChatMsgsCache.put(contact, next)
+        }
     }
+    LaunchedEffect(contact, refresh) { reloadMessages() }
     LaunchedEffect(contact) {
         while (true) {
             delay(4000)
-            msgs = parseMessages(FwmcApi.getChatMessages(contact))
+            reloadMessages()
         }
     }
 

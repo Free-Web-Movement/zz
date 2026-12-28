@@ -75,6 +75,22 @@ fun ContactsContent() {
     }
 }
 
+private object ContactListCache {
+    private var owner: String = ""
+    var contacts: List<ContactRow> = emptyList()
+    var online: Set<String> = emptySet()
+    var balances: Map<String, String> = emptyMap()
+
+    fun bind(ownerKey: String) {
+        if (owner != ownerKey) {
+            owner = ownerKey
+            contacts = emptyList()
+            online = emptySet()
+            balances = emptyMap()
+        }
+    }
+}
+
 @Composable
 private fun ContactList(onOpenChat: (String, String) -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
@@ -82,9 +98,10 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
     val running = node.running
     val sessionKey = "${FwmcSession.current?.first ?: ""}|${node.address}"
     val scope = rememberCoroutineScope()
-    var contacts by remember(sessionKey) { mutableStateOf<List<ContactRow>>(emptyList()) }
-    var onlineAddrs by remember(sessionKey) { mutableStateOf<Set<String>>(emptySet()) }
-    var balances by remember(sessionKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    ContactListCache.bind(sessionKey)
+    var contacts by remember(sessionKey) { mutableStateOf(ContactListCache.contacts) }
+    var onlineAddrs by remember(sessionKey) { mutableStateOf(ContactListCache.online) }
+    var balances by remember(sessionKey) { mutableStateOf(ContactListCache.balances) }
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ContactRow?>(null) }
     var detailsTarget by remember { mutableStateOf<ContactRow?>(null) }
@@ -104,10 +121,17 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                     profile = prof,
                 ) else c
             }
-            if (contacts != localMerged) contacts = localMerged
-            onlineAddrs = runCatching {
+            if (contacts != localMerged) {
+                contacts = localMerged
+                ContactListCache.contacts = localMerged
+            }
+            val onlineNow = runCatching {
                 io.github.freewebmovement.android.noui.OnlineStatus.onlineAddresses()
             }.getOrDefault(emptySet())
+            if (onlineAddrs != onlineNow) {
+                onlineAddrs = onlineNow
+                ContactListCache.online = onlineNow
+            }
             val map = mutableMapOf<String, String>()
             for (c in contacts) {
                 val bal = runCatching {
@@ -117,10 +141,15 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                 }.getOrDefault("")
                 if (bal.isNotEmpty()) map[c.address] = bal
             }
-            balances = map
-            if (rawContacts.isNotEmpty()) {
+            if (balances != map) {
+                balances = map
+                ContactListCache.balances = map
+            }
+            // 仅对本地尚无资料的联系人拉取远端资料；已有本地资料不随轮询变化。
+            val needProfile = rawContacts.filter { c -> c.profile == null && ProfileSync.cached(c.address) == null }
+            if (needProfile.isNotEmpty()) {
                 val profileMap = coroutineScope {
-                    rawContacts.map { c ->
+                    needProfile.map { c ->
                         async(Dispatchers.IO) {
                             val p = runCatching { ProfileSync.resolve(c.address) }.getOrNull()
                             if (p != null) c.address to p else null
@@ -136,7 +165,10 @@ private fun ContactList(onOpenChat: (String, String) -> Unit) {
                             profile = p,
                         ) else c
                     }
-                    if (updated != contacts) contacts = updated
+                    if (updated != contacts) {
+                        contacts = updated
+                        ContactListCache.contacts = updated
+                    }
                 }
             }
             delay(5000)
