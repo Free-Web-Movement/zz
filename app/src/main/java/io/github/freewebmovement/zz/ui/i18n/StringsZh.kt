@@ -59,7 +59,7 @@ val StringsZh = AppStrings(
         networkTitle = "节点与网络",
         networkBody = "应用启动后会在本机运行节点，与公网节点相连并同步账本。见证与分币由网络自动完成，无需手动操作。",
         accountTitle = "创建你的帐号",
-        accountBody = "帐号是本地数字 ID，用于聊天与钱包。名称必填，密码可选；钱包独立保存，删除帐号不影响钱包。",
+        accountBody = "创建帐号即创建一个钱包，并生成默认个人资料，保存在本机。无需记录助记词，安全性由你自行保证。",
         next = "下一步",
     ),
     contacts = ContactsStrings(

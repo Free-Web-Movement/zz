@@ -188,6 +188,7 @@ object FwmcApi {
     suspend fun currentAccount(): String = io { apiCurrentAccount() }
 
     /** Create a local account (temp numeric id + password); auto-login. */
+    /** 创建帐号 = 创建钱包（含默认 Profile），language 为 bip39 语言代号（如 chinese_simplified / english）。 */
     suspend fun createAccount(name: String, password: String): String =
         io { apiCreateAccount(name, password) }
 

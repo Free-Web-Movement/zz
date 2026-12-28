@@ -7,12 +7,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import io.github.freewebmovement.zz.ui.i18n.AppLang
 import rs.zz.coin.FwmcApi
 
 /** 首次启动的导引流程：介绍 → 节点与网络 → 创建帐号。完成后自动进入主界面。 */
@@ -23,7 +23,6 @@ fun OnboardingScreen() {
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(0) }
     var name by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     val titles = listOf(o.welcomeTitle, o.networkTitle, o.accountTitle)
     val bodies = listOf(o.welcomeBody, o.networkBody, o.accountBody)
@@ -45,14 +44,6 @@ fun OnboardingScreen() {
                 if (step == last) {
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(name, { name = it }, label = { Text(s.login.accountName) }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        password,
-                        { password = it },
-                        label = { Text(s.login.passwordHint) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     if (msg.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, textAlign = TextAlign.Center)
@@ -69,8 +60,13 @@ fun OnboardingScreen() {
                 Button(
                     onClick = {
                         scope.launch {
-                            val r = runCatching { JSONObject(FwmcApi.createAccount(name.trim(), password)) }
+                            val language = if (AppLang.localeCode == "en") "english" else "chinese_simplified"
+                            val n = name.trim()
+                            val w = runCatching { JSONObject(FwmcApi.createWallet(n, language)) }
                                 .getOrDefault(JSONObject())
+                            val r = if (w.optBoolean("success")) {
+                                runCatching { JSONObject(FwmcApi.createAccount(n, "")) }.getOrDefault(JSONObject())
+                            } else w
                             if (r.optBoolean("success")) {
                                 FwmcSession.refresh()
                             } else {

@@ -58,7 +58,7 @@ val StringsEn = AppStrings(
         networkTitle = "Node and network",
         networkBody = "After the app starts, a node runs on this device, connects to public nodes, and syncs the ledger. Witnessing and epoch rewards run automatically.",
         accountTitle = "Create your account",
-        accountBody = "The account is a local numeric ID used for chat and the wallet. A name is required; a password is optional. Wallets are stored separately, so deleting an account does not affect the wallet.",
+        accountBody = "Creating an account creates a wallet with a default profile, stored on this device. You do not need to write down a mnemonic; keeping it safe is up to you.",
         next = "Next",
     ),
     contacts = ContactsStrings(
