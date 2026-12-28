@@ -3,6 +3,8 @@ package io.github.freewebmovement.zz.ui.content
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.content.Context
+import java.io.File
 import org.json.JSONObject
 import rs.zz.coin.FwmcApi
 
@@ -15,12 +17,18 @@ object FwmcSession {
     var current by mutableStateOf<Pair<String, String>?>(null)
     var hasAccounts by mutableStateOf<Boolean?>(null)
 
-    suspend fun refresh() {
+    /**
+     * 节点启动时会自动生成默认钱包，因此「本地已存在用户创建的帐号」以
+     * `users/accounts.json` 是否存在为准；仅此情况跳过导引。
+     */
+    suspend fun refresh(context: Context? = null) {
         val o = runCatching { JSONObject(FwmcApi.listWallets()) }.getOrNull()
         if (o?.optBoolean("success") == true && o.has("wallets")) {
             val arr = o.optJSONArray("wallets")
             val list = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it) }
-            hasAccounts = list.isNotEmpty()
+            hasAccounts = context?.let {
+                File(it.filesDir, "fwmc/users/accounts.json").exists()
+            } ?: list.isNotEmpty()
             current = list.firstOrNull { it.optBoolean("bound") }
                 ?.let { it.optString("address") to it.optString("name") }
         }

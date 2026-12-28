@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         // 节点在后台线程异步启动，未就绪时反复重试直到读到本地账号状态。
                         while (FwmcSession.hasAccounts == null) {
-                            FwmcSession.refresh()
+                            FwmcSession.refresh(applicationContext)
                             if (FwmcSession.hasAccounts == null) delay(500)
                         }
                         runCatching { ClientUpdater.checkAndInstall(applicationContext) }

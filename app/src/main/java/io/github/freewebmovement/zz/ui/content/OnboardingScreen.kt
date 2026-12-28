@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -24,6 +25,7 @@ fun OnboardingScreen() {
     val o = s.onboarding
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var step by remember { mutableStateOf(0) }
     var name by remember { mutableStateOf("") }
     var mnemonic by remember { mutableStateOf("") }
@@ -103,7 +105,7 @@ fun OnboardingScreen() {
                     enabled = name.isNotBlank(),
                 ) { Text(s.login.createAccount) }
                 mnemonicStep -> Button(
-                    onClick = { scope.launch { FwmcSession.refresh() } },
+                    onClick = { scope.launch { FwmcSession.refresh(context) } },
                     enabled = mnemonic.isNotBlank(),
                 ) { Text(o.mnemonicSaved) }
                 else -> Button(onClick = { step++ }) { Text(o.next) }
