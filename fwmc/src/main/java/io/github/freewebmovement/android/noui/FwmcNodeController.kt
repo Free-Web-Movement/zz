@@ -1,5 +1,11 @@
 package io.github.freewebmovement.android.noui
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import rs.zz.coin.FwmcNode
 
 /**
@@ -44,7 +50,27 @@ class FwmcNodeController(private var dataDir: String) {
         val n = FwmcNode()
         if (!n.startNode(port, dataDir)) return 0
         node = n
+        triggerStartupSync()
         return n.port()
+    }
+
+    /**
+     * 节点启动后立即通过 JNI 同步 API 与公网服务器对齐一次全量数据；
+     * 完成后核心按既有 5 分钟节拍继续周期同步（这里不新增任何定时循环）。
+     * 原生节点初始化是异步的，故在有限时间窗口内重试直到同步真正完成。
+     */
+    private fun triggerStartupSync() {
+        CoroutineScope(Dispatchers.IO).launch {
+            val deadline = System.currentTimeMillis() + 15_000L
+            while (isActive && System.currentTimeMillis() < deadline) {
+                val res = runCatching { JSONObject(rs.zz.coin.FwmcApi.sync()) }.getOrNull()
+                if (res != null &&
+                    res.optInt("requested", 0) > 0 &&
+                    res.optBoolean("completed", false)
+                ) return@launch
+                delay(200L)
+            }
+        }
     }
 
     fun stop() {

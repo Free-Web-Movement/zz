@@ -242,6 +242,10 @@ object FwmcApi {
     // ---- JNI ----
     private external fun apiGetData(): String
     private external fun apiGetConnections(): String
+    /** 立即向公网服务器节点同步一次全量数据（与 5 分钟周期节拍共用核心 API）。 */
+    suspend fun sync(): String = io { apiSync() }
+
+    private external fun apiSync(): String
     private external fun apiGetAddressInfo(address: String): String
     private external fun apiGetBalance(address: String): String
     private external fun apiGetContacts(): String
