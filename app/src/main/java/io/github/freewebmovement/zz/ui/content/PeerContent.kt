@@ -156,7 +156,7 @@ private object WitnessChainCache {
     var preferredSeedBase: String? = null
     var balances: Map<String, String> = emptyMap()
     var profiles: Map<String, UserProfileData> = emptyMap()
-    /** 增量累积的见证者集合（key = address|ip:port，空 ip 时 key = address）。只增不减。 */
+    /** 见证者集合缓存（key = address|ip:port，空 ip 时 key = address）；每次刷新按最新数据裁剪。 */
     var stableParticipants: LinkedHashMap<String, WitnessParticipant> = linkedMapOf()
 }
 
@@ -190,39 +190,37 @@ private fun mergeWitnessParticipant(
 }
 
 /**
- * 把新拉取的见证者并入增量缓存：
- * - 已有条目永不删除、首次出现顺序不变；
+ * 用本次拉取的见证者更新缓存：
+ * - 保留已有条目的顺序与首次出现的元数据（昵称/头像/IP）；
  * - 同一钱包地址可以同时出现在多个 IP/节点上（每个 ip:port 独立一条）；
- * - 地址从「无 IP 占位」升级为具体 ip:port 时迁移占位条目，避免重复/闪烁。
+ * - 本次数据中已不存在的条目必须移除，避免历史残留形成重复/幽灵节点。
  */
 private fun mergeStableWitnesses(
     cache: LinkedHashMap<String, WitnessParticipant>,
     incoming: List<WitnessParticipant>,
 ): List<WitnessParticipant> {
-    val byAddrWithIp = cache.keys.filter { it.contains('|') }
+    if (incoming.isEmpty()) return cache.values.toList()
+    val incomingByKey = LinkedHashMap<String, WitnessParticipant>()
     for (p in incoming) {
         if (p.address.isEmpty()) continue
         val key = witnessKey(p.address, p.ip, p.port)
-        if (key != p.address && cache.containsKey(p.address)) {
-            // 无 IP 占位条目升级为具体 IP 条目。
-            val placeholder = cache.remove(p.address)
-            val upgraded = mergeWitnessParticipant(
-                placeholder,
-                p.copy(ip = p.ip.ifEmpty { placeholder?.ip ?: "" }),
-            )
-            cache[key] = mergeWitnessParticipant(cache[key], upgraded)
-            continue
+        incomingByKey[key] = if (incomingByKey.containsKey(key)) {
+            mergeWitnessParticipant(incomingByKey[key], p)
+        } else {
+            p
         }
-        if (key == p.address && (cache.containsKey(p.address) || byAddrWithIp.any { it.startsWith("${p.address}|") })) {
-            // 已有带 IP 的同地址条目时，不再新增裸地址占位。
-            val targetKey = if (cache.containsKey(p.address)) p.address
-                else cache.keys.first { it.startsWith("${p.address}|") }
-            cache[targetKey] = mergeWitnessParticipant(cache[targetKey], p)
-            continue
-        }
-        cache[key] = mergeWitnessParticipant(cache[key], p)
     }
-    return cache.values.toList()
+    val result = LinkedHashMap<String, WitnessParticipant>()
+    for ((key, prev) in cache) {
+        val inc = incomingByKey[key] ?: continue
+        result[key] = mergeWitnessParticipant(prev, inc)
+    }
+    for ((key, inc) in incomingByKey) {
+        if (!result.containsKey(key)) result[key] = inc
+    }
+    cache.clear()
+    cache.putAll(result)
+    return result.values.toList()
 }
 
 private data class TickRecord(
@@ -2150,8 +2148,9 @@ private fun WitnessChainScreen(
     }
 
     // 见证链只显示服务器/本地见证数据中的参与者；连接列表只用于补充在线状态/地址。
-    // 增量累积到 WitnessChainCache.stableParticipants：只增不减、顺序/分组稳定；
-    // 同一地址可同时出现在多个 IP 上（每个 ip:port 独立条目）。
+    // 用最新数据刷新 WitnessChainCache.stableParticipants：保留已有顺序/元数据，
+    // 但移除本次数据中已不存在的幽灵条目；同一地址可同时出现在多个 IP 上
+    // （每个 ip:port 独立条目）。
     LaunchedEffect(w.participants, connPeers, onlineAddrs, profiles) {
         val incoming = mutableListOf<WitnessParticipant>()
         for (p0 in w.participants) {
