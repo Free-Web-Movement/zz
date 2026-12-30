@@ -175,16 +175,17 @@ private fun mergeWitnessParticipant(
         (prev.weight.isEmpty() || prev.weight == "0")
     ) incoming.weight else prev.weight.ifEmpty { incoming.weight }
     return prev.copy(
-        ip = prev.ip.ifEmpty { incoming.ip },
-        port = if (prev.port > 0) prev.port else incoming.port,
-        isPublicIp = prev.isPublicIp || incoming.isPublicIp,
+        ip = incoming.ip.ifEmpty { prev.ip },
+        port = if (incoming.port > 0) incoming.port else prev.port,
+        // 分组/在线/当前状态以本次服务器数据为准，避免旧错误（内网被标公网）残留。
+        isPublicIp = incoming.isPublicIp,
         tickCount = maxOf(prev.tickCount, incoming.tickCount),
         isFullTime = prev.isFullTime || incoming.isFullTime,
-        isOnline = prev.isOnline || incoming.isOnline,
-        isCurrent = incoming.isCurrent || prev.isCurrent,
+        isOnline = incoming.isOnline,
+        isCurrent = incoming.isCurrent,
         weight = weight,
-        name = prev.name.ifEmpty { incoming.name },
-        avatar = prev.avatar.ifEmpty { incoming.avatar },
+        name = incoming.name.ifEmpty { prev.name },
+        avatar = incoming.avatar.ifEmpty { prev.avatar },
         profile = incoming.profile ?: prev.profile,
     )
 }
@@ -2122,11 +2123,12 @@ private fun WitnessChainScreen(
                     if (hasConn) online.add(addr)
                     if (anyLink && ipRaw.isNotEmpty() && foundParent == null) foundParent = ipRaw
                     val port = ipRaw.substringAfter(":", "").toIntOrNull() ?: 0
+                    // 连接列表只能补充连通性/IP；公网/内网分组以见证链服务器字段为准，
+                    // 避免把经宿主公网出口看到的内网节点误标为“公网节点”。
                     map[addr] = WitnessParticipant(
                         address = addr,
                         ip = ip,
                         port = port,
-                        isPublicIp = external,
                         isOnline = hasConn,
                     )
                 }
@@ -2168,7 +2170,7 @@ private fun WitnessChainScreen(
                 p = p.copy(
                     ip = p.ip.ifEmpty { fromConn.ip },
                     port = if (p.port > 0) p.port else fromConn.port,
-                    isPublicIp = p.isPublicIp || fromConn.isPublicIp,
+                    // 不用连接列表覆盖公网/内网判定；连接侧可能是宿主出口代理视角。
                     isOnline = p.isOnline || fromConn.isOnline,
                 )
             }
@@ -2981,7 +2983,9 @@ private fun parseWitness(obj: JSONObject): WitnessData {
                 address = m.nodeId,
                 ip = m.ip,
                 port = m.port,
-                isPublicIp = isPublicHost(m.ip) || (cr?.isPublicIp == true),
+                // 以服务器/链条目为准；仅在无链条目时按 IP 推断。避免把经公网出口
+                // 误登记为公网 IP 的内网节点显示到“公网”分组。
+                isPublicIp = cr?.isPublicIp ?: isPublicHost(m.ip),
                 tickCount = maxOf(tr?.tickCount ?: 0, cr?.tickCount ?: 0),
                 isFullTime = tr?.isFullTime ?: false,
                 isOnline = cr?.online ?: true,
@@ -3010,7 +3014,8 @@ private fun parseWitness(obj: JSONObject): WitnessData {
                 address = addr,
                 ip = ip,
                 port = port,
-                isPublicIp = isPublicHost(ip) || (cr?.isPublicIp == true),
+                // 以服务器/链条目为准；仅在无链条目时按 IP 推断。
+                isPublicIp = cr?.isPublicIp ?: isPublicHost(ip),
                 tickCount = tr?.tickCount ?: cr?.tickCount ?: 0,
                 isFullTime = tr?.isFullTime ?: false,
                 isOnline = cr?.online ?: inRing,
