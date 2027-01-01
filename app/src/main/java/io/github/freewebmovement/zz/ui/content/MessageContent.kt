@@ -56,7 +56,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -132,6 +135,12 @@ private data class SessionItem(
     val profile: UserProfileData? = null,
 )
 
+private data class GroupMember(
+    val addr: String,
+    val role: String,
+    val status: String,
+)
+
 private data class GroupRow(
     val groupId: String,
     val name: String,
@@ -140,6 +149,8 @@ private data class GroupRow(
     val ownerAddr: String,
     val members: List<String>,
     val isOwner: Boolean,
+    val myStatus: String = "",
+    val memberDetails: List<GroupMember> = emptyList(),
 )
 
 internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
@@ -226,11 +237,17 @@ private fun parseGroups(raw: String, myAddress: String): List<GroupRow> = runCat
             val gid = o.optString("group_id")
             if (gid.isEmpty()) return@mapNotNull null
             val membersArr = o.optJSONArray("members")
-            val members = buildList {
+            val details = buildList {
                 if (membersArr != null) for (j in 0 until membersArr.length()) {
                     val m = membersArr.getJSONObject(j)
                     val a = m.optString("member_addr")
-                    if (a.isNotEmpty()) add(a)
+                    if (a.isNotEmpty()) add(
+                        GroupMember(
+                            addr = a,
+                            role = m.optString("role", "member"),
+                            status = m.optString("status", "active"),
+                        )
+                    )
                 }
             }
             val owner = o.optString("owner_addr")
@@ -240,8 +257,10 @@ private fun parseGroups(raw: String, myAddress: String): List<GroupRow> = runCat
                 description = o.optString("description"),
                 avatar = o.optString("avatar_path", "").ifEmpty { null },
                 ownerAddr = owner,
-                members = members,
+                members = details.map { it.addr },
                 isOwner = owner.isNotEmpty() && owner == myAddress,
+                myStatus = o.optString("my_status", ""),
+                memberDetails = details,
             )
         }
     } ?: emptyList()
@@ -404,6 +423,7 @@ private fun SessionList(onOpen: (String, String) -> Unit, onOpenGroup: (String, 
     var sessions by remember(sessionKey) { mutableStateOf(SessionListCache.get(sessionKey)) }
     var groups by remember(sessionKey) { mutableStateOf<List<GroupRow>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
+    var showJoin by remember { mutableStateOf(false) }
     var editGroup by remember { mutableStateOf<GroupRow?>(null) }
     var deleteGroup by remember { mutableStateOf<GroupRow?>(null) }
     val scope = rememberCoroutineScope()
@@ -487,6 +507,12 @@ private fun SessionList(onOpen: (String, String) -> Unit, onOpenGroup: (String, 
             onSaved = { showCreate = false; scope.launch { loadSessions() } },
         )
     }
+    if (showJoin) {
+        JoinGroupDialog(
+            onDismiss = { showJoin = false },
+            onJoined = { showJoin = false; scope.launch { loadSessions() } },
+        )
+    }
     editGroup?.let { g ->
         GroupEditDialog(
             title = s.message.editGroup,
@@ -515,52 +541,68 @@ private fun SessionList(onOpen: (String, String) -> Unit, onOpenGroup: (String, 
         )
     }
 
+    var tab by remember { mutableIntStateOf(0) }
+    val tabs = listOf(s.tabs.sessions, s.message.groups)
+
     Column(modifier = Modifier.fillMaxSize().background(WxBg)) {
         if (!running) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(s.message.nodeNotRunning, color = TextSecondary, textAlign = TextAlign.Center)
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                item(key = "group-header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(s.message.groups, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text("+" , color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, modifier = Modifier.clickable { showCreate = true }.padding(horizontal = 8.dp))
+            io.github.freewebmovement.zz.ui.common.SubTabs(tabs = tabs, selected = tab, onSelect = { tab = it })
+            when (tab) {
+                0 -> {
+                    if (sessions.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyHint(s.message.noSessions)
+                        }
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(sessions, key = { it.address }) { item ->
+                                SessionRow(item) { onOpen(item.address, item.name) }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 72.dp)
+                                        .height(0.5.dp)
+                                        .background(LineColor),
+                                )
+                            }
+                        }
                     }
                 }
-                if (groups.isEmpty()) {
-                    item(key = "group-empty") {
-                        Text(s.message.noGroups, color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-                    }
-                }
-                items(groups, key = { "g:" + it.groupId }) { g ->
-                    GroupRowItem(
-                        g = g,
-                        onOpen = { onOpenGroup(g.groupId, g.name.ifEmpty { g.groupId }) },
-                        onEdit = { editGroup = g },
-                        onDelete = { deleteGroup = g },
-                    )
-                    Box(modifier = Modifier.fillMaxWidth().padding(start = 72.dp).height(0.5.dp).background(LineColor))
-                }
-                item(key = "session-header") {
-                    Text(s.tabs.sessions, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
-                }
-                if (sessions.isEmpty()) {
-                    item(key = "session-empty") { EmptyHint(s.message.noSessions) }
-                } else {
-                    items(sessions, key = { it.address }) { item ->
-                        SessionRow(item) { onOpen(item.address, item.name) }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 72.dp)
-                                .height(0.5.dp)
-                                .background(LineColor),
-                        )
+                else -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(s.message.groups, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(s.message.joinGroup, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, modifier = Modifier.clickable { showJoin = true }.padding(horizontal = 8.dp))
+                            Text("+", color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, modifier = Modifier.clickable { showCreate = true }.padding(horizontal = 8.dp))
+                        }
+                        if (groups.isEmpty()) {
+                            EmptyHint(s.message.noGroups)
+                        } else {
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                items(groups, key = { "g:" + it.groupId }) { g ->
+                                    GroupRowItem(
+                                        g = g,
+                                        onOpen = { onOpenGroup(g.groupId, g.name.ifEmpty { g.groupId }) },
+                                        onEdit = { editGroup = g },
+                                        onDelete = { deleteGroup = g },
+                                        onInviteDecide = { approve ->
+                                            scope.launch {
+                                                FwmcApi.decideGroupInvite(g.groupId, g.ownerAddr, approve)
+                                                loadSessions()
+                                            }
+                                        },
+                                    )
+                                    Box(modifier = Modifier.fillMaxWidth().padding(start = 72.dp).height(0.5.dp).background(LineColor))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1090,32 +1132,43 @@ private fun GroupRowItem(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onInviteDecide: (Boolean) -> Unit,
 ) {
     val str = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     var showMenu by remember(g.groupId) { mutableStateOf(false) }
+    val isInvited = g.myStatus == "invited"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .background(CardBg)
-            .clickable(onClick = onOpen)
+            .then(if (isInvited) Modifier else Modifier.clickable(onClick = onOpen))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Avatar(name = g.name.ifEmpty { g.groupId }, dataUri = g.avatar, size = 48.dp, status = false)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
             Text(g.name.ifEmpty { g.groupId }, fontSize = 16.sp, color = TextPrimary, maxLines = 1)
             Text(
-                if (g.description.isNotBlank()) g.description else str.message.memberCount.format(g.members.size),
+                when {
+                    isInvited -> "${str.message.invited} · ${str.message.owner}: ${g.ownerAddr.takeLast(8)}"
+                    g.description.isNotBlank() -> g.description
+                    else -> str.message.memberCount.format(g.memberDetails.count { it.status == "active" })
+                },
                 fontSize = 13.sp, color = TextSecondary, maxLines = 1, modifier = Modifier.padding(top = 3.dp),
             )
         }
-        Box {
-            IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Filled.MoreVert, contentDescription = str.common.edit, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            }
-            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                DropdownMenuItem(text = { Text(str.message.editGroup) }, onClick = { showMenu = false; onEdit() })
-                DropdownMenuItem(text = { Text(str.message.deleteGroup) }, onClick = { showMenu = false; onDelete() })
+        if (isInvited) {
+            TextButton(onClick = { onInviteDecide(false) }) { Text(str.message.reject) }
+            TextButton(onClick = { onInviteDecide(true) }) { Text(str.message.accept) }
+        } else {
+            Box {
+                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = str.common.edit, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(text = { Text(str.message.editGroup) }, onClick = { showMenu = false; onEdit() })
+                    DropdownMenuItem(text = { Text(str.message.deleteGroup) }, onClick = { showMenu = false; onDelete() })
+                }
             }
         }
     }
@@ -1131,28 +1184,124 @@ private fun GroupEditDialog(
 ) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var name by remember(initial?.groupId) { mutableStateOf(initial?.name ?: "") }
     var desc by remember(initial?.groupId) { mutableStateOf(initial?.description ?: "") }
-    var membersText by remember(initial?.groupId) { mutableStateOf(initial?.members?.filter { it != myAddress }?.joinToString(",") ?: "") }
+    val groupId = remember(initial?.groupId) { initial?.groupId ?: java.util.UUID.randomUUID().toString() }
+    var avatar by remember(initial?.groupId) { mutableStateOf(initial?.avatar ?: "") }
+    var avatarBase64 by remember(initial?.groupId) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+
+    val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { picked: android.net.Uri? ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = runCatching {
+                ctx.contentResolver.openInputStream(picked)?.use { input ->
+                    val bmp = android.graphics.BitmapFactory.decodeStream(input) ?: return@use null
+                    val maxDim = 512
+                    val scale = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height, 1f)
+                    val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+                        bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
+                    ) else bmp
+                    val out = java.io.ByteArrayOutputStream()
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                    if (scaled !== bmp) scaled.recycle()
+                    bmp.recycle()
+                    out.toByteArray()
+                }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                avatarBase64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                avatar = "data:image/jpeg;base64,$avatarBase64"
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(title) },
         text = {
-            Column {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.message.groupName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text(s.message.groupDesc) }, modifier = Modifier.fillMaxWidth())
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(Color(0xFFE8E8E8), RoundedCornerShape(28.dp))
+                            .clickable {
+                                avatarPicker.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val avatarModel = remember(avatar) {
+                            if (avatar.startsWith("data:image")) {
+                                val b64 = avatar.substringAfter(",", "")
+                                runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
+                            } else null
+                        }
+                        if (avatarModel != null) {
+                            val bmp = remember(avatar) { runCatching { android.graphics.BitmapFactory.decodeByteArray(avatarModel, 0, avatarModel.size) }.getOrNull() }
+                            if (bmp != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = s.profile.avatar,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(28.dp)),
+                                )
+                            } else {
+                                Text(name.trim().ifEmpty { "G" }.take(1).uppercase(), fontSize = 20.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text(
+                                text = name.trim().ifEmpty { "G" }.take(1).uppercase(),
+                                fontSize = 20.sp, color = TextSecondary, fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.message.groupId, fontSize = 12.sp, color = TextSecondary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(WxBg, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("groupId", groupId))
+                                    android.widget.Toast.makeText(ctx, s.common.copied, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text(groupId, fontSize = 11.sp, color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 2)
+                            Spacer(Modifier.width(8.dp))
+                            Text(s.common.copy, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(s.message.groupIdHint, fontSize = 11.sp, color = TextMuted, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(s.message.groupName) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    value = membersText,
-                    onValueChange = { membersText = it },
-                    label = { Text(s.message.groupMembers) },
-                    placeholder = { Text(s.message.selectMembers) },
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text(s.message.groupDesc) },
                     modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4,
+                    minLines = 3,
+                    maxLines = 6,
                 )
                 if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -1161,11 +1310,17 @@ private fun GroupEditDialog(
             TextButton(enabled = !saving && name.trim().isNotEmpty(), onClick = {
                 saving = true; err = ""
                 scope.launch {
-                    val gid = initial?.groupId ?: java.util.UUID.randomUUID().toString()
-                    val membersCsv = membersText.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
-                    val res = FwmcApi.upsertGroup(gid, name.trim(), desc.trim(), initial?.avatar ?: "", membersCsv)
+                    val membersCsv = initial?.members?.filter { it != myAddress }?.joinToString(",") ?: ""
+                    val avatarToSave = if (avatarBase64 != null) "data:image/jpeg;base64,$avatarBase64" else (initial?.avatar ?: "")
+                    // 新建群必须承接上一个群创建产生的 hash（群操作链表 pre_hash）
+                    val preHash = if (initial == null) {
+                        runCatching { JSONObject(FwmcApi.getGroupOpHead()).optString("last_create_hash") }.getOrDefault("")
+                    } else ""
+                    val res = FwmcApi.upsertGroup(groupId, name.trim(), desc.trim(), avatarToSave, membersCsv, preHash)
                     val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
-                    if (ok) onSaved() else {
+                    if (ok) {
+                        onSaved()
+                    } else {
                         err = runCatching { JSONObject(res).optString("error") }.getOrDefault(s.appContent.requestFailed)
                         saving = false
                     }
@@ -1177,11 +1332,192 @@ private fun GroupEditDialog(
 }
 
 @Composable
+private fun JoinGroupDialog(
+    onDismiss: () -> Unit,
+    onJoined: () -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var groupId by remember { mutableStateOf("") }
+    var ownerAddr by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(s.message.joinGroup) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = groupId,
+                    onValueChange = { groupId = it },
+                    label = { Text(s.message.groupId) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ownerAddr,
+                    onValueChange = { ownerAddr = it },
+                    label = { Text(s.message.groupOwnerAddr) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && groupId.trim().isNotEmpty() && ownerAddr.trim().isNotEmpty(),
+                onClick = {
+                    saving = true; err = ""
+                    scope.launch {
+                        val res = FwmcApi.requestJoinGroup(groupId.trim(), ownerAddr.trim())
+                        val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
+                        if (ok) {
+                            android.widget.Toast.makeText(ctx, s.message.joinRequestSent, android.widget.Toast.LENGTH_SHORT).show()
+                            onJoined()
+                        } else {
+                            err = runCatching { JSONObject(res).optString("error") }.getOrDefault(s.appContent.requestFailed)
+                            saving = false
+                        }
+                    }
+                },
+            ) { Text(s.common.confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.common.cancel) } },
+    )
+}
+
+@Composable
+private fun InviteMemberDialog(
+    groupId: String,
+    onDismiss: () -> Unit,
+    onInvited: () -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var addr by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(s.message.inviteMember) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = addr,
+                    onValueChange = { addr = it },
+                    label = { Text(s.message.inviteMemberHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && addr.trim().isNotEmpty(),
+                onClick = {
+                    saving = true; err = ""
+                    scope.launch {
+                        val res = FwmcApi.inviteGroupMember(groupId, addr.trim())
+                        val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
+                        if (ok) {
+                            android.widget.Toast.makeText(ctx, s.message.inviteSent, android.widget.Toast.LENGTH_SHORT).show()
+                            onInvited()
+                        } else {
+                            err = runCatching { JSONObject(res).optString("error") }.getOrDefault(s.appContent.requestFailed)
+                            saving = false
+                        }
+                    }
+                },
+            ) { Text(s.common.confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.common.cancel) } },
+    )
+}
+
+@Composable
+private fun GroupMembersDialog(
+    group: GroupRow,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingAction by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(s.message.groupMembers) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                val visible = group.memberDetails.filter { it.status != "left" && it.status != "rejected" }
+                if (visible.isEmpty()) {
+                    Text(s.message.noGroups, color = TextMuted, fontSize = 13.sp)
+                }
+                for (m in visible) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(m.addr.takeLast(12), fontSize = 13.sp, color = TextPrimary)
+                            Text(
+                                when (m.status) {
+                                    "invited" -> s.message.invited
+                                    "banned" -> s.message.banned
+                                    else -> if (m.role == "owner") s.message.owner else s.message.members
+                                },
+                                fontSize = 11.sp, color = TextMuted,
+                            )
+                        }
+                        if (group.isOwner && m.addr != group.ownerAddr && m.status == "active") {
+                            TextButton(onClick = { pendingAction = m.addr to false }) { Text(s.message.removeMember, fontSize = 12.sp) }
+                            TextButton(onClick = { pendingAction = m.addr to true }) { Text(s.message.banMember, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(s.common.confirm) } },
+    )
+    pendingAction?.let { (addr, ban) ->
+        AlertDialog(
+            onDismissRequest = { pendingAction = null },
+            title = { Text(if (ban) s.message.banMember else s.message.removeMember) },
+            text = { Text(if (ban) s.message.confirmBanMember else s.message.confirmRemoveMember) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingAction = null
+                    scope.launch {
+                        val res = if (ban) FwmcApi.banGroupMember(group.groupId, addr) else FwmcApi.removeGroupMember(group.groupId, addr)
+                        val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
+                        if (ok) {
+                            android.widget.Toast.makeText(ctx, if (ban) s.message.memberBanned else s.message.memberRemoved, android.widget.Toast.LENGTH_SHORT).show()
+                            onChanged()
+                        }
+                    }
+                }) { Text(s.common.confirm, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingAction = null }) { Text(s.common.cancel) } },
+        )
+    }
+}
+
+@Composable
 fun GroupChatScreen(groupId: String, name: String, onBack: () -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     var msgs by remember(groupId) { mutableStateOf<List<ChatMsg>>(emptyList()) }
     var input by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
+    var showInvite by remember { mutableStateOf(false) }
+    var showMembers by remember { mutableStateOf(false) }
+    var groupInfo by remember(groupId) { mutableStateOf<GroupRow?>(null) }
+    var myAddr by remember(groupId) { mutableStateOf("") }
+    var joinRequests by remember(groupId) { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(groupId, name) {
@@ -1204,11 +1540,84 @@ fun GroupChatScreen(groupId: String, name: String, onBack: () -> Unit) {
     suspend fun reload() {
         val next = parseMessages(FwmcApi.getGroupMessages(groupId))
         if (next != msgs) msgs = next
+        if (myAddr.isEmpty()) {
+            myAddr = runCatching { JSONObject(FwmcApi.getData()).optString("my_address") }.getOrDefault("")
+        }
+        val gRaw = runCatching { FwmcApi.getGroups() }.getOrDefault("{}")
+        val g = parseGroups(gRaw, myAddr).firstOrNull { it.groupId == groupId }
+        if (g != null && g != groupInfo) groupInfo = g
+        if (g?.isOwner == true) {
+            val req = runCatching {
+                val o = JSONObject(FwmcApi.getGroupJoinRequests(groupId))
+                val arr = o.optJSONArray("requests")
+                buildList {
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        val m = arr.getJSONObject(i).optString("member_addr")
+                        if (m.isNotEmpty()) add(m)
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (req != joinRequests) joinRequests = req
+        }
     }
     LaunchedEffect(groupId, refresh) { reload() }
     LaunchedEffect(groupId) { while (true) { delay(4000); reload() } }
 
+    if (showInvite) {
+        InviteMemberDialog(
+            groupId = groupId,
+            onDismiss = { showInvite = false },
+            onInvited = { showInvite = false; refresh++ },
+        )
+    }
+    groupInfo?.let { g ->
+        if (showMembers) {
+            GroupMembersDialog(
+                group = g,
+                onDismiss = { showMembers = false },
+                onChanged = { refresh++ },
+            )
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(WxBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
+        val info = groupInfo
+        val canManage = info != null && (info.isOwner || info.myStatus == "active")
+        if (canManage) {
+            Row(
+                modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = s.message.memberCount.format(info!!.memberDetails.count { it.status == "active" }),
+                    fontSize = 12.sp, color = TextSecondary, modifier = Modifier.weight(1f).padding(start = 6.dp),
+                )
+                TextButton(onClick = { showInvite = true }) { Text(s.message.inviteMember, fontSize = 13.sp) }
+                TextButton(onClick = { showMembers = true }) { Text(s.message.groupMembers, fontSize = 13.sp) }
+            }
+        }
+        if (groupInfo?.isOwner == true && joinRequests.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Text(s.message.joinRequests, fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+                for (addr in joinRequests) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(addr.takeLast(12), fontSize = 13.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            scope.launch {
+                                FwmcApi.decideGroupJoin(groupId, addr, false)
+                                refresh++
+                            }
+                        }) { Text(s.message.reject, fontSize = 12.sp) }
+                        TextButton(onClick = {
+                            scope.launch {
+                                FwmcApi.decideGroupJoin(groupId, addr, true)
+                                refresh++
+                            }
+                        }) { Text(s.message.accept, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
         val entries = remember(msgs) { decorate(msgs) }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
