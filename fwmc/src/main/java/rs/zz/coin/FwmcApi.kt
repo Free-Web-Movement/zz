@@ -48,6 +48,45 @@ object FwmcApi {
     suspend fun sendChat(to: String, message: String): String =
         io { apiSendChat(to, message) }
 
+    suspend fun getGroups(): String = io { apiGetGroups() }
+
+    suspend fun upsertGroup(
+        groupId: String,
+        name: String,
+        description: String = "",
+        avatarPath: String = "",
+        membersCsv: String = "",
+    ): String = io { apiUpsertGroup(groupId, name, description, avatarPath, membersCsv) }
+
+    suspend fun deleteGroup(groupId: String): String = io { apiDeleteGroup(groupId) }
+
+    suspend fun addGroupMember(groupId: String, memberAddr: String, role: String = "member"): String =
+        io { apiAddGroupMember(groupId, memberAddr, role) }
+
+    suspend fun removeGroupMember(groupId: String, memberAddr: String): String =
+        io { apiRemoveGroupMember(groupId, memberAddr) }
+
+    suspend fun uploadGroupAvatar(groupId: String, base64Data: String): String =
+        io { apiUploadGroupAvatar(groupId, base64Data) }
+
+    suspend fun getGroupMessages(groupId: String): String =
+        io { apiGetGroupMessages(groupId) }
+
+    suspend fun sendGroupMessage(groupId: String, message: String): String =
+        io { apiSendGroupMessage(groupId, message) }
+
+    suspend fun getGroupJoinRequests(groupId: String): String =
+        io { apiGetGroupJoinRequests(groupId) }
+
+    suspend fun requestJoinGroup(groupId: String, ownerAddr: String): String =
+        io { apiRequestJoinGroup(groupId, ownerAddr) }
+
+    suspend fun decideGroupJoin(groupId: String, memberAddr: String, approve: Boolean): String =
+        io { apiDecideGroupJoin(groupId, memberAddr, approve) }
+
+    suspend fun leaveGroup(groupId: String): String =
+        io { apiLeaveGroup(groupId) }
+
     suspend fun getProfile(address: String = ""): String =
         io { apiGetProfile(address) }
 
@@ -304,6 +343,24 @@ object FwmcApi {
     private external fun apiDeleteWallet(name: String): String
     private external fun apiBindWallet(name: String): String
     private external fun apiBindWalletWithPassword(name: String, password: String): String
+    private external fun apiGetGroups(): String
+    private external fun apiUpsertGroup(
+        groupId: String,
+        name: String,
+        description: String,
+        avatarPath: String,
+        membersCsv: String,
+    ): String
+    private external fun apiDeleteGroup(groupId: String): String
+    private external fun apiAddGroupMember(groupId: String, memberAddr: String, role: String): String
+    private external fun apiRemoveGroupMember(groupId: String, memberAddr: String): String
+    private external fun apiUploadGroupAvatar(groupId: String, base64Data: String): String
+    private external fun apiGetGroupMessages(groupId: String): String
+    private external fun apiSendGroupMessage(groupId: String, message: String): String
+    private external fun apiGetGroupJoinRequests(groupId: String): String
+    private external fun apiRequestJoinGroup(groupId: String, ownerAddr: String): String
+    private external fun apiDecideGroupJoin(groupId: String, memberAddr: String, approve: Boolean): String
+    private external fun apiLeaveGroup(groupId: String): String
 
     init {
         System.loadLibrary("fwmc")

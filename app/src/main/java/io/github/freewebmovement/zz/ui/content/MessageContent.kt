@@ -132,6 +132,16 @@ private data class SessionItem(
     val profile: UserProfileData? = null,
 )
 
+private data class GroupRow(
+    val groupId: String,
+    val name: String,
+    val description: String,
+    val avatar: String?,
+    val ownerAddr: String,
+    val members: List<String>,
+    val isOwner: Boolean,
+)
+
 internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
     val obj = JSONObject(raw)
     if (!obj.optBoolean("success", false)) return emptyList()
@@ -205,6 +215,37 @@ private fun parseCoinAmount(text: String): Long? {
     val raw = runCatching { v.multiply(COIN_SCALE_DEC).stripTrailingZeros().longValueExact() }.getOrNull() ?: return null
     return if (raw > 0) raw else null
 }
+
+
+private fun parseGroups(raw: String, myAddress: String): List<GroupRow> = runCatching {
+    val obj = JSONObject(raw)
+    if (!obj.optBoolean("success", false)) return emptyList()
+    obj.optJSONArray("groups")?.let { arr ->
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            val gid = o.optString("group_id")
+            if (gid.isEmpty()) return@mapNotNull null
+            val membersArr = o.optJSONArray("members")
+            val members = buildList {
+                if (membersArr != null) for (j in 0 until membersArr.length()) {
+                    val m = membersArr.getJSONObject(j)
+                    val a = m.optString("member_addr")
+                    if (a.isNotEmpty()) add(a)
+                }
+            }
+            val owner = o.optString("owner_addr")
+            GroupRow(
+                groupId = gid,
+                name = o.optString("name"),
+                description = o.optString("description"),
+                avatar = o.optString("avatar_path", "").ifEmpty { null },
+                ownerAddr = owner,
+                members = members,
+                isOwner = owner.isNotEmpty() && owner == myAddress,
+            )
+        }
+    } ?: emptyList()
+}.getOrDefault(emptyList())
 
 private fun parseMessages(raw: String): List<ChatMsg> = runCatching {
     val obj = JSONObject(raw)
@@ -297,15 +338,27 @@ private fun formatListTime(epochSec: Long, yesterdayLabel: String, listDatePatte
 //  Tab root: session list <-> chat screen
 // ============================================================
 
+private sealed class ChatTarget {
+    data class Direct(val address: String, val name: String) : ChatTarget()
+    data class Group(val groupId: String, val name: String) : ChatTarget()
+}
+
 @Composable
 fun MessageContent(initialChat: Pair<String, String>? = null) {
-    var selected by remember { mutableStateOf(initialChat) }
-    if (selected == null) {
-        SessionList(onOpen = { addr, name -> selected = addr to name })
-    } else {
-        ChatScreen(
-            contact = selected!!.first,
-            name = selected!!.second,
+    var selected by remember { mutableStateOf<ChatTarget?>(initialChat?.let { ChatTarget.Direct(it.first, it.second) }) }
+    when (val t = selected) {
+        null -> SessionList(
+            onOpen = { addr, name -> selected = ChatTarget.Direct(addr, name) },
+            onOpenGroup = { id, name -> selected = ChatTarget.Group(id, name) },
+        )
+        is ChatTarget.Direct -> ChatScreen(
+            contact = t.address,
+            name = t.name,
+            onBack = { selected = null },
+        )
+        is ChatTarget.Group -> GroupChatScreen(
+            groupId = t.groupId,
+            name = t.name,
             onBack = { selected = null },
         )
     }
@@ -343,16 +396,25 @@ private object SessionListCache {
 }
 
 @Composable
-private fun SessionList(onOpen: (String, String) -> Unit) {
+private fun SessionList(onOpen: (String, String) -> Unit, onOpenGroup: (String, String) -> Unit) {
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val node = rememberFwmcNodeSnapshot()
     val running = node.running
     val sessionKey = "${FwmcSession.current?.first ?: ""}|${node.address}"
     var sessions by remember(sessionKey) { mutableStateOf(SessionListCache.get(sessionKey)) }
+    var groups by remember(sessionKey) { mutableStateOf<List<GroupRow>>(emptyList()) }
+    var showCreate by remember { mutableStateOf(false) }
+    var editGroup by remember { mutableStateOf<GroupRow?>(null) }
+    var deleteGroup by remember { mutableStateOf<GroupRow?>(null) }
+    val scope = rememberCoroutineScope()
 
     suspend fun loadSessions() {
         val rawContacts = parseContacts(FwmcApi.getContacts())
         val convs = parseConversations(FwmcApi.getConversations())
+        val myAddr = runCatching { JSONObject(FwmcApi.getData()).optString("my_address") }.getOrDefault("")
+        val groupRaw = runCatching { FwmcApi.getGroups() }.getOrDefault("{}")
+        val parsedGroups = parseGroups(groupRaw, myAddr)
+        if (parsedGroups != groups) groups = parsedGroups
         val online = runCatching {
             io.github.freewebmovement.android.noui.OnlineStatus.onlineAddresses()
         }.getOrDefault(emptySet())
@@ -416,24 +478,90 @@ private fun SessionList(onOpen: (String, String) -> Unit) {
         }
     }
 
+    if (showCreate) {
+        GroupEditDialog(
+            title = s.message.createGroup,
+            initial = null,
+            myAddress = node.address,
+            onDismiss = { showCreate = false },
+            onSaved = { showCreate = false; scope.launch { loadSessions() } },
+        )
+    }
+    editGroup?.let { g ->
+        GroupEditDialog(
+            title = s.message.editGroup,
+            initial = g,
+            myAddress = node.address,
+            onDismiss = { editGroup = null },
+            onSaved = { editGroup = null; scope.launch { loadSessions() } },
+        )
+    }
+    deleteGroup?.let { g ->
+        AlertDialog(
+            onDismissRequest = { deleteGroup = null },
+            title = { Text(s.message.deleteGroup) },
+            text = { Text(s.message.confirmDeleteGroup) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = g
+                    deleteGroup = null
+                    scope.launch {
+                        runCatching { FwmcApi.deleteGroup(target.groupId) }
+                        loadSessions()
+                    }
+                }) { Text(s.common.confirm, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteGroup = null }) { Text(s.common.cancel) } },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(WxBg)) {
         if (!running) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(s.message.nodeNotRunning, color = TextSecondary, textAlign = TextAlign.Center)
             }
-        } else if (sessions.isEmpty()) {
-            EmptyHint(s.message.noSessions)
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(sessions, key = { it.address }) { s ->
-                    SessionRow(s) { onOpen(s.address, s.name) }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 72.dp)
-                            .height(0.5.dp)
-                            .background(LineColor),
+                item(key = "group-header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(s.message.groups, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("+" , color = MaterialTheme.colorScheme.primary, fontSize = 22.sp, modifier = Modifier.clickable { showCreate = true }.padding(horizontal = 8.dp))
+                    }
+                }
+                if (groups.isEmpty()) {
+                    item(key = "group-empty") {
+                        Text(s.message.noGroups, color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                    }
+                }
+                items(groups, key = { "g:" + it.groupId }) { g ->
+                    GroupRowItem(
+                        g = g,
+                        onOpen = { onOpenGroup(g.groupId, g.name.ifEmpty { g.groupId }) },
+                        onEdit = { editGroup = g },
+                        onDelete = { deleteGroup = g },
                     )
+                    Box(modifier = Modifier.fillMaxWidth().padding(start = 72.dp).height(0.5.dp).background(LineColor))
+                }
+                item(key = "session-header") {
+                    Text(s.tabs.sessions, fontSize = 15.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                }
+                if (sessions.isEmpty()) {
+                    item(key = "session-empty") { EmptyHint(s.message.noSessions) }
+                } else {
+                    items(sessions, key = { it.address }) { item ->
+                        SessionRow(item) { onOpen(item.address, item.name) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 72.dp)
+                                .height(0.5.dp)
+                                .background(LineColor),
+                        )
+                    }
                 }
             }
         }
@@ -952,6 +1080,176 @@ fun ChatScreen(contact: String, name: String, onBack: () -> Unit) {
             ) {
                 Text(s.message.send)
             }
+        }
+    }
+}
+
+@Composable
+private fun GroupRowItem(
+    g: GroupRow,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val str = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    var showMenu by remember(g.groupId) { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardBg)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Avatar(name = g.name.ifEmpty { g.groupId }, dataUri = g.avatar, size = 48.dp, status = false)
+        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(g.name.ifEmpty { g.groupId }, fontSize = 16.sp, color = TextPrimary, maxLines = 1)
+            Text(
+                if (g.description.isNotBlank()) g.description else str.message.memberCount.format(g.members.size),
+                fontSize = 13.sp, color = TextSecondary, maxLines = 1, modifier = Modifier.padding(top = 3.dp),
+            )
+        }
+        Box {
+            IconButton(onClick = { showMenu = true }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.MoreVert, contentDescription = str.common.edit, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(text = { Text(str.message.editGroup) }, onClick = { showMenu = false; onEdit() })
+                DropdownMenuItem(text = { Text(str.message.deleteGroup) }, onClick = { showMenu = false; onDelete() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupEditDialog(
+    title: String,
+    initial: GroupRow?,
+    myAddress: String,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    val scope = rememberCoroutineScope()
+    var name by remember(initial?.groupId) { mutableStateOf(initial?.name ?: "") }
+    var desc by remember(initial?.groupId) { mutableStateOf(initial?.description ?: "") }
+    var membersText by remember(initial?.groupId) { mutableStateOf(initial?.members?.filter { it != myAddress }?.joinToString(",") ?: "") }
+    var saving by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.message.groupName) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text(s.message.groupDesc) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = membersText,
+                    onValueChange = { membersText = it },
+                    label = { Text(s.message.groupMembers) },
+                    placeholder = { Text(s.message.selectMembers) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                )
+                if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !saving && name.trim().isNotEmpty(), onClick = {
+                saving = true; err = ""
+                scope.launch {
+                    val gid = initial?.groupId ?: java.util.UUID.randomUUID().toString()
+                    val membersCsv = membersText.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+                    val res = FwmcApi.upsertGroup(gid, name.trim(), desc.trim(), initial?.avatar ?: "", membersCsv)
+                    val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
+                    if (ok) onSaved() else {
+                        err = runCatching { JSONObject(res).optString("error") }.getOrDefault(s.appContent.requestFailed)
+                        saving = false
+                    }
+                }
+            }) { Text(s.common.save) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.common.cancel) } },
+    )
+}
+
+@Composable
+fun GroupChatScreen(groupId: String, name: String, onBack: () -> Unit) {
+    val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
+    var msgs by remember(groupId) { mutableStateOf<List<ChatMsg>>(emptyList()) }
+    var input by remember { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(groupId, name) {
+        ChatHeaderState.title = name
+        ChatHeaderState.avatar = null
+        ChatHeaderState.profile = null
+        ChatHeaderState.onInfoClick = null
+        ChatHeaderState.onBack = onBack
+        onDispose {
+            if (ChatHeaderState.title == name) {
+                ChatHeaderState.title = null
+                ChatHeaderState.avatar = null
+                ChatHeaderState.profile = null
+                ChatHeaderState.onInfoClick = null
+                ChatHeaderState.onBack = null
+            }
+        }
+    }
+
+    suspend fun reload() {
+        val next = parseMessages(FwmcApi.getGroupMessages(groupId))
+        if (next != msgs) msgs = next
+    }
+    LaunchedEffect(groupId, refresh) { reload() }
+    LaunchedEffect(groupId) { while (true) { delay(4000); reload() } }
+
+    Column(modifier = Modifier.fillMaxSize().background(WxBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
+        val entries = remember(msgs) { decorate(msgs) }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            reverseLayout = true,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 10.dp),
+        ) {
+            if (entries.isEmpty()) item { EmptyHint(s.message.noMessages) }
+            items(entries.asReversed()) { entry ->
+                when (entry) {
+                    is ChatEntry.Time -> CenterTime(entry.text)
+                    is ChatEntry.Msg -> Bubble(entry.msg)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text(s.message.inputHint, color = TextMuted) },
+                modifier = Modifier.weight(1f),
+                maxLines = 4,
+                shape = RoundedCornerShape(8.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = LineColor,
+                    focusedBorderColor = AppTheme.preset.primary,
+                ),
+            )
+            Button(
+                onClick = {
+                    val text = input.trim()
+                    if (text.isEmpty()) return@Button
+                    input = ""
+                    scope.launch { FwmcApi.sendGroupMessage(groupId, text); refresh++ }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.padding(start = 8.dp),
+            ) { Text(s.message.send) }
         }
     }
 }
