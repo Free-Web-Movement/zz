@@ -211,6 +211,22 @@ data class MessageStrings(
     val listDateFormat: String,
     val nodeNotRunning: String,
     val fwmcAddress: String,
+    val groups: String,
+    val createGroup: String,
+    val editGroup: String,
+    val deleteGroup: String,
+    val groupName: String,
+    val groupDesc: String,
+    val members: String,
+    val memberCount: String,
+    val owner: String,
+    val noGroups: String,
+    val groupCreated: String,
+    val groupUpdated: String,
+    val groupDeleted: String,
+    val confirmDeleteGroup: String,
+    val selectMembers: String,
+    val groupMembers: String,
 )
 
 /** 底部标签 */
