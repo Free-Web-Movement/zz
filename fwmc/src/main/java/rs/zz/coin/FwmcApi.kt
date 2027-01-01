@@ -50,13 +50,17 @@ object FwmcApi {
 
     suspend fun getGroups(): String = io { apiGetGroups() }
 
+    /** 群操作链头：last_hash 为最新操作 hash，last_create_hash 为最近一次建群产生的 hash。 */
+    suspend fun getGroupOpHead(): String = io { apiGetGroupOpHead() }
+
     suspend fun upsertGroup(
         groupId: String,
         name: String,
         description: String = "",
         avatarPath: String = "",
         membersCsv: String = "",
-    ): String = io { apiUpsertGroup(groupId, name, description, avatarPath, membersCsv) }
+        preHash: String = "",
+    ): String = io { apiUpsertGroup(groupId, name, description, avatarPath, membersCsv, preHash) }
 
     suspend fun deleteGroup(groupId: String): String = io { apiDeleteGroup(groupId) }
 
@@ -65,6 +69,15 @@ object FwmcApi {
 
     suspend fun removeGroupMember(groupId: String, memberAddr: String): String =
         io { apiRemoveGroupMember(groupId, memberAddr) }
+
+    suspend fun banGroupMember(groupId: String, memberAddr: String): String =
+        io { apiBanGroupMember(groupId, memberAddr) }
+
+    suspend fun inviteGroupMember(groupId: String, memberAddr: String): String =
+        io { apiInviteGroupMember(groupId, memberAddr) }
+
+    suspend fun decideGroupInvite(groupId: String, ownerAddr: String, approve: Boolean): String =
+        io { apiDecideGroupInvite(groupId, ownerAddr, approve) }
 
     suspend fun uploadGroupAvatar(groupId: String, base64Data: String): String =
         io { apiUploadGroupAvatar(groupId, base64Data) }
@@ -344,16 +357,21 @@ object FwmcApi {
     private external fun apiBindWallet(name: String): String
     private external fun apiBindWalletWithPassword(name: String, password: String): String
     private external fun apiGetGroups(): String
+    private external fun apiGetGroupOpHead(): String
     private external fun apiUpsertGroup(
         groupId: String,
         name: String,
         description: String,
         avatarPath: String,
         membersCsv: String,
+        preHash: String,
     ): String
     private external fun apiDeleteGroup(groupId: String): String
     private external fun apiAddGroupMember(groupId: String, memberAddr: String, role: String): String
     private external fun apiRemoveGroupMember(groupId: String, memberAddr: String): String
+    private external fun apiBanGroupMember(groupId: String, memberAddr: String): String
+    private external fun apiInviteGroupMember(groupId: String, memberAddr: String): String
+    private external fun apiDecideGroupInvite(groupId: String, ownerAddr: String, approve: Boolean): String
     private external fun apiUploadGroupAvatar(groupId: String, base64Data: String): String
     private external fun apiGetGroupMessages(groupId: String): String
     private external fun apiSendGroupMessage(groupId: String, message: String): String
