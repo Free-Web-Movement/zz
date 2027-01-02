@@ -145,12 +145,13 @@ private data class GroupRow(
     val groupId: String,
     val name: String,
     val description: String,
-    val avatar: String?,
     val ownerAddr: String,
     val members: List<String>,
-    val isOwner: Boolean,
-    val myStatus: String = "",
     val memberDetails: List<GroupMember> = emptyList(),
+    val avatarPath: String?,
+    val myStatus: String = "active",
+    val myRole: String = "member",
+    val isOwner: Boolean = false,
 )
 
 internal fun parseContacts(raw: String): List<ContactRow> = runCatching {
@@ -255,12 +256,13 @@ private fun parseGroups(raw: String, myAddress: String): List<GroupRow> = runCat
                 groupId = gid,
                 name = o.optString("name"),
                 description = o.optString("description"),
-                avatar = o.optString("avatar_path", "").ifEmpty { null },
+                avatarPath = o.optString("avatar_path", "").ifEmpty { null },
                 ownerAddr = owner,
                 members = details.map { it.addr },
-                isOwner = owner.isNotEmpty() && owner == myAddress,
-                myStatus = o.optString("my_status", ""),
                 memberDetails = details,
+                myStatus = o.optString("my_status", ""),
+                myRole = o.optString("my_role", if (owner.isNotEmpty() && owner == myAddress) "owner" else "member"),
+                isOwner = owner.isNotEmpty() && owner == myAddress,
             )
         }
     } ?: emptyList()
@@ -1145,7 +1147,7 @@ private fun GroupRowItem(
             .then(if (isInvited) Modifier else Modifier.clickable(onClick = onOpen))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        Avatar(name = g.name.ifEmpty { g.groupId }, dataUri = g.avatar, size = 48.dp, status = false)
+        Avatar(name = g.name.ifEmpty { g.groupId }, dataUri = g.avatarPath, size = 48.dp, status = false)
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
             Text(g.name.ifEmpty { g.groupId }, fontSize = 16.sp, color = TextPrimary, maxLines = 1)
             Text(
@@ -1188,7 +1190,7 @@ private fun GroupEditDialog(
     var name by remember(initial?.groupId) { mutableStateOf(initial?.name ?: "") }
     var desc by remember(initial?.groupId) { mutableStateOf(initial?.description ?: "") }
     val groupId = remember(initial?.groupId) { initial?.groupId ?: java.util.UUID.randomUUID().toString() }
-    var avatar by remember(initial?.groupId) { mutableStateOf(initial?.avatar ?: "") }
+    var avatar by remember(initial?.groupId) { mutableStateOf(initial?.avatarPath ?: "") }
     var avatarBase64 by remember(initial?.groupId) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
@@ -1311,7 +1313,7 @@ private fun GroupEditDialog(
                 saving = true; err = ""
                 scope.launch {
                     val membersCsv = initial?.members?.filter { it != myAddress }?.joinToString(",") ?: ""
-                    val avatarToSave = if (avatarBase64 != null) "data:image/jpeg;base64,$avatarBase64" else (initial?.avatar ?: "")
+                    val avatarToSave = if (avatarBase64 != null) "data:image/jpeg;base64,$avatarBase64" else (initial?.avatarPath ?: "")
                     // 新建群必须承接上一个群创建产生的 hash（群操作链表 pre_hash）
                     val preHash = if (initial == null) {
                         runCatching { JSONObject(FwmcApi.getGroupOpHead()).optString("last_create_hash") }.getOrDefault("")
@@ -1448,7 +1450,8 @@ private fun GroupMembersDialog(
     val s = io.github.freewebmovement.zz.ui.i18n.LocalAppStrings.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingAction by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var pendingAction by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) } // addr, action(remove/ban/setAdmin), bool
+    val myRole = if (group.isOwner) "owner" else group.myRole
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(s.message.groupMembers) },
@@ -1459,24 +1462,33 @@ private fun GroupMembersDialog(
                     Text(s.message.noGroups, color = TextMuted, fontSize = 13.sp)
                 }
                 for (m in visible) {
+                    val roleLabel = when {
+                        m.status == "invited" -> s.message.invited
+                        m.status == "banned" -> s.message.banned
+                        m.role == "owner" -> s.message.owner
+                        m.role == "admin" -> s.message.admin
+                        else -> s.message.members
+                    }
+                    val canManageTarget = m.status == "active" && m.addr != group.ownerAddr && m.role != "owner" && m.addr != ""
+                    val isAdmin = m.role == "admin"
+                    val canRemoveBan = canManageTarget && (group.isOwner || (myRole == "admin" && !isAdmin))
+                    val canSetAdmin = group.isOwner && canManageTarget
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(m.addr.takeLast(12), fontSize = 13.sp, color = TextPrimary)
-                            Text(
-                                when (m.status) {
-                                    "invited" -> s.message.invited
-                                    "banned" -> s.message.banned
-                                    else -> if (m.role == "owner") s.message.owner else s.message.members
-                                },
-                                fontSize = 11.sp, color = TextMuted,
-                            )
+                            Text(roleLabel, fontSize = 11.sp, color = TextMuted)
                         }
-                        if (group.isOwner && m.addr != group.ownerAddr && m.status == "active") {
-                            TextButton(onClick = { pendingAction = m.addr to false }) { Text(s.message.removeMember, fontSize = 12.sp) }
-                            TextButton(onClick = { pendingAction = m.addr to true }) { Text(s.message.banMember, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                        if (canSetAdmin) {
+                            TextButton(onClick = { pendingAction = Triple(m.addr, "setAdmin", !isAdmin) }) {
+                                Text(if (isAdmin) s.message.unsetAdmin else s.message.setAdmin, fontSize = 11.sp)
+                            }
+                        }
+                        if (canRemoveBan) {
+                            TextButton(onClick = { pendingAction = Triple(m.addr, "remove", false) }) { Text(s.message.removeMember, fontSize = 11.sp) }
+                            TextButton(onClick = { pendingAction = Triple(m.addr, "ban", true) }) { Text(s.message.banMember, fontSize = 11.sp, color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
@@ -1484,23 +1496,42 @@ private fun GroupMembersDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(s.common.confirm) } },
     )
-    pendingAction?.let { (addr, ban) ->
+    pendingAction?.let { (addr, action, flag) ->
+        val title = when (action) {
+            "ban" -> s.message.banMember
+            "remove" -> s.message.removeMember
+            else -> if (flag) s.message.setAdmin else s.message.unsetAdmin
+        }
+        val body = when (action) {
+            "ban" -> s.message.confirmBanMember
+            "remove" -> s.message.confirmRemoveMember
+            else -> if (flag) s.message.setAdmin else s.message.unsetAdmin
+        }
         AlertDialog(
             onDismissRequest = { pendingAction = null },
-            title = { Text(if (ban) s.message.banMember else s.message.removeMember) },
-            text = { Text(if (ban) s.message.confirmBanMember else s.message.confirmRemoveMember) },
+            title = { Text(title) },
+            text = { Text(body) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingAction = null
                     scope.launch {
-                        val res = if (ban) FwmcApi.banGroupMember(group.groupId, addr) else FwmcApi.removeGroupMember(group.groupId, addr)
+                        val res = when (action) {
+                            "ban" -> FwmcApi.banGroupMember(group.groupId, addr)
+                            "remove" -> FwmcApi.removeGroupMember(group.groupId, addr)
+                            else -> FwmcApi.setGroupAdmin(group.groupId, addr, flag)
+                        }
                         val ok = runCatching { JSONObject(res).optBoolean("success", false) }.getOrDefault(false)
                         if (ok) {
-                            android.widget.Toast.makeText(ctx, if (ban) s.message.memberBanned else s.message.memberRemoved, android.widget.Toast.LENGTH_SHORT).show()
+                            val msg = when (action) {
+                                "ban" -> s.message.memberBanned
+                                "remove" -> s.message.memberRemoved
+                                else -> if (flag) s.message.adminSet else s.message.adminUnset
+                            }
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                             onChanged()
                         }
                     }
-                }) { Text(s.common.confirm, color = MaterialTheme.colorScheme.error) }
+                }) { Text(s.common.confirm, color = if (action == "ban") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
             },
             dismissButton = { TextButton(onClick = { pendingAction = null }) { Text(s.common.cancel) } },
         )
@@ -1582,7 +1613,8 @@ fun GroupChatScreen(groupId: String, name: String, onBack: () -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize().background(WxBg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
         val info = groupInfo
-        val canManage = info != null && (info.isOwner || info.myStatus == "active")
+        val isManager = info != null && (info.isOwner || info.myRole == "admin")
+        val canManage = isManager
         if (canManage) {
             Row(
                 modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1596,7 +1628,7 @@ fun GroupChatScreen(groupId: String, name: String, onBack: () -> Unit) {
                 TextButton(onClick = { showMembers = true }) { Text(s.message.groupMembers, fontSize = 13.sp) }
             }
         }
-        if (groupInfo?.isOwner == true && joinRequests.isNotEmpty()) {
+        if ((groupInfo?.isOwner == true || groupInfo?.myRole == "admin") && joinRequests.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Text(s.message.joinRequests, fontSize = 12.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
                 for (addr in joinRequests) {

@@ -73,6 +73,9 @@ object FwmcApi {
     suspend fun banGroupMember(groupId: String, memberAddr: String): String =
         io { apiBanGroupMember(groupId, memberAddr) }
 
+    suspend fun setGroupAdmin(groupId: String, memberAddr: String, admin: Boolean): String =
+        io { apiSetGroupAdmin(groupId, memberAddr, admin) }
+
     suspend fun inviteGroupMember(groupId: String, memberAddr: String): String =
         io { apiInviteGroupMember(groupId, memberAddr) }
 
@@ -370,6 +373,7 @@ object FwmcApi {
     private external fun apiAddGroupMember(groupId: String, memberAddr: String, role: String): String
     private external fun apiRemoveGroupMember(groupId: String, memberAddr: String): String
     private external fun apiBanGroupMember(groupId: String, memberAddr: String): String
+    private external fun apiSetGroupAdmin(groupId: String, memberAddr: String, admin: Boolean): String
     private external fun apiInviteGroupMember(groupId: String, memberAddr: String): String
     private external fun apiDecideGroupInvite(groupId: String, ownerAddr: String, approve: Boolean): String
     private external fun apiUploadGroupAvatar(groupId: String, base64Data: String): String
